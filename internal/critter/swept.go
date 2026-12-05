@@ -153,7 +153,8 @@ func (s PartShape) WithGirthFor(p SweptProfile, r float32) PartShape {
 //
 // Fan repeats the whole blade Fan times from the same root, spread
 // evenly over Spread radians within the bend plane: a crest, a plume,
-// a fork (Fan 2). Fan 0 or 1 is a single blade.
+// a fork (Fan 2). Fan 0 or 1 is a single blade. Jaw makes the fan's
+// two sides mirror images that bend toward each other (see bladeCurl).
 type SweptProfile struct {
 	Side, Depth, Taper float32
 	Length, Girth      float32
@@ -161,6 +162,19 @@ type SweptProfile struct {
 	Root, Peak         float32
 	Fan                int
 	Spread             float32
+	Jaw                bool
+}
+
+// bladeCurl is the bend of blade i for a part curled by curl. The
+// blades of a Jaw on the far side of the middle bend the opposite
+// way, so curling the part closes (or opens) them against each other
+// like a beak or a pair of pincers, where a plain fan's blades all
+// bend alike.
+func (p SweptProfile) bladeCurl(i int, curl float32) float32 {
+	if p.Jaw && p.bladeAngle(i) < 0 {
+		return -curl
+	}
+	return curl
 }
 
 // rooted reports whether the profile narrows toward its root.
@@ -305,6 +319,21 @@ var (
 	ProfileFlipper = SweptProfile{Side: 0.22, Depth: 1.7, Taper: 0.5, Root: 0.55, Peak: 0.5, Length: 1.6, Girth: 1.2}
 	// ProfileFluke is two blades forking from one root.
 	ProfileFluke = SweptProfile{Side: 0.16, Depth: 2, Taper: 0.6, Length: 1.3, Fan: 2, Spread: 1.5}
+
+	// Mouths. Each is the same neutral idea — one blunt rod, or two
+	// blades hinged at the root — in different proportions.
+
+	// ProfileSnout is a short thick rod with a rounded end.
+	ProfileSnout = SweptProfile{Side: 1.15, Depth: 0.9, Taper: 0.35, Length: 0.8, Girth: 2}
+	// ProfileBeak is two pointed cones, slightly flattened, hinged at
+	// the root.
+	ProfileBeak = SweptProfile{Side: 1, Depth: 0.55, Taper: 1, Length: 0.9, Girth: 1.3, Fan: 2, Spread: 0.35, Jaw: true}
+	// ProfileBill is two broad flat rounded blades hinged at the root.
+	ProfileBill = SweptProfile{Side: 1.7, Depth: 0.35, Taper: 0.4, Length: 1, Girth: 1.3, Fan: 2, Spread: 0.25, Jaw: true}
+	// ProfileJaws is two long thick blades hinged at the root.
+	ProfileJaws = SweptProfile{Side: 1.1, Depth: 0.5, Taper: 0.6, Length: 1.5, Girth: 1.6, Fan: 2, Spread: 0.5, Jaw: true}
+	// ProfilePincers is two thin round spikes set wide apart.
+	ProfilePincers = SweptProfile{Side: 1, Depth: 1, Taper: 1, Length: 0.9, Girth: 0.5, Fan: 2, Spread: 1.2, Jaw: true}
 )
 
 // Profiles lists every swept profile (for tests and tools).
@@ -312,6 +341,7 @@ var Profiles = []SweptProfile{
 	ProfileHorn, ProfileFin, ProfileTail, ProfileWing,
 	ProfileEar, ProfileAntenna, ProfileWhiskers, ProfileClub, ProfilePlate,
 	ProfileCrest, ProfileFeather, ProfilePlume, ProfileFlipper, ProfileFluke,
+	ProfileSnout, ProfileBeak, ProfileBill, ProfileJaws, ProfilePincers,
 }
 
 // BuildSweptMesh builds the part: for each blade of the fan, `rings`
@@ -333,6 +363,7 @@ func BuildSweptMesh(s PartShape, p SweptProfile, rings, segmentsAround int) Mesh
 	indices := make([]int32, 0, blades*(rings*segmentsAround*6+segmentsAround*3))
 	for blade := 0; blade < blades; blade++ {
 		angle := p.bladeAngle(blade)
+		bladeCurl := p.bladeCurl(blade, curl)
 		first := int32(len(verts))
 		ring := func(pos, normal Vec3, radius float32) {
 			for j := 0; j < segmentsAround; j++ {
@@ -354,11 +385,11 @@ func BuildSweptMesh(s PartShape, p SweptProfile, rings, segmentsAround int) Mesh
 		ring(Vec3{Z: -girth * p.width(0) * 0.5}, Vec3{Y: 1}, girth*p.width(0))
 		for i := 0; i < rings; i++ {
 			u := float32(i) / float32(rings)
-			pos, normal := arcPoint(length, curl, u)
+			pos, normal := arcPoint(length, bladeCurl, u)
 			ring(pos, normal, girth*p.width(u))
 		}
 		tip := int32(len(verts))
-		tipPos, tipNormal := arcPoint(length, curl, 1)
+		tipPos, tipNormal := arcPoint(length, bladeCurl, 1)
 		verts = append(verts, lean(tipPos, angle))
 		// Tip normal points along the tangent (perpendicular to the
 		// in-plane normal, within the YZ plane).

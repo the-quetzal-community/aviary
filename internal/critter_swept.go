@@ -40,6 +40,12 @@ type sweptKind struct {
 // sweptKinds is every parametric part, in tile order. The design strings
 // are wire format: never rename one.
 var sweptKinds = []sweptKind{
+	{"procedural://critter/snout", "muzzles", critter.ProfileSnout, true},
+	{"procedural://critter/beak", "muzzles", critter.ProfileBeak, false},
+	{"procedural://critter/bill", "muzzles", critter.ProfileBill, false},
+	{"procedural://critter/jaws", "muzzles", critter.ProfileJaws, true},
+	{"procedural://critter/pincers", "muzzles", critter.ProfilePincers, false},
+
 	{"procedural://critter/ear", "sensory", critter.ProfileEar, true},
 	{"procedural://critter/antenna", "sensory", critter.ProfileAntenna, false},
 	{"procedural://critter/whiskers", "sensory", critter.ProfileWhiskers, false},

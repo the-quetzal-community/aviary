@@ -412,6 +412,9 @@ func demoCritter() []devStep {
 		do(func(s *devShot, w *Client) { showTab(w, "sensory") }),
 		waitFrames(6),
 		snap("sensory"),
+		do(func(s *devShot, w *Client) { showTab(w, "muzzles") }),
+		waitFrames(6),
+		snap("muzzles"),
 		// Every parametric kind builds, attaches and survives a sculpt.
 		do(func(s *devShot, w *Client) {
 			ce := w.CritterEditor

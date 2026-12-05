@@ -156,3 +156,25 @@ func TestSweptRootNarrows(t *testing.T) {
 		t.Fatalf("horn gained a root")
 	}
 }
+
+// A jaw's two blades are mirror images: curling the part moves their
+// tips toward each other, not off to the same side.
+func TestSweptJawBladesMirror(t *testing.T) {
+	tips := func(curl float32) (a, b Vec3) {
+		m := BuildSweptMesh(PartShape{Curl: curl}, ProfileBeak, 6, 6)
+		half := len(m.Verts) / 2
+		return m.Verts[half-1], m.Verts[len(m.Verts)-1]
+	}
+	a, b := tips(0)
+	if math.Abs(float64(a.Y+b.Y)) > 1e-5 || math.Abs(float64(a.Z-b.Z)) > 1e-5 {
+		t.Fatalf("straight jaw tips not mirrored: %+v %+v", a, b)
+	}
+	open := math.Abs(float64(a.Y - b.Y))
+	a, b = tips(0.6)
+	if math.Abs(float64(a.Y+b.Y)) > 1e-5 {
+		t.Fatalf("curled jaw tips not mirrored: %+v %+v", a, b)
+	}
+	if closed := math.Abs(float64(a.Y - b.Y)); closed >= open {
+		t.Fatalf("curling the jaw did not close it: gap %v -> %v", open, closed)
+	}
+}
