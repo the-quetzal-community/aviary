@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"math/rand/v2"
+
 	"graphics.gd/classdb/ArrayMesh"
 	"graphics.gd/classdb/BoxShape3D"
 	"graphics.gd/classdb/CollisionShape3D"
@@ -8,7 +10,9 @@ import (
 	"graphics.gd/classdb/Node3D"
 	"graphics.gd/classdb/StandardMaterial3D"
 	"graphics.gd/classdb/StaticBody3D"
+	"graphics.gd/variant/Angle"
 	"graphics.gd/variant/Color"
+	"graphics.gd/variant/Euler"
 	"graphics.gd/variant/Vector3"
 
 	"the.quetzal.community/aviary/internal/critter"
@@ -113,7 +117,25 @@ type sweptPart struct {
 	// bodyColour makes the part wear the skin's first colour, not the
 	// second.
 	bodyColour bool
+
+	// Mouths move on their own now and then, on the same twitch / chew
+	// / yawn schedule as an imported muzzle's jaw (jawState): a hinged
+	// pair opens at the root, a snout lifts in a sniff. gape is the
+	// openness the mesh currently shows; clock is the part's own idle
+	// time.
+	view  MeshInstance3D.Instance
+	jaw   *jawState
+	clock float32
+	gape  float32
 }
+
+const (
+	// sweptJawGape is how far (radians) a hinged mouth's two halves
+	// part at full openness, on top of their resting spread.
+	sweptJawGape = float32(0.6)
+	// sweptSniffLift is how far a snout tips up at full openness.
+	sweptSniffLift = float32(0.22)
+)
 
 func newSweptPart(kind sweptKind) *sweptPart {
 	profile := kind.profile
@@ -134,6 +156,12 @@ func newSweptPart(kind sweptKind) *sweptPart {
 	// would free the material with it (a Go handle is not a refcount).
 	mi.AsGeometryInstance3D().SetMaterialOverride(p.material.AsMaterial())
 	p.node.AsNode().AddChild(mi.AsNode())
+	p.view = mi
+	if kind.tab == "muzzles" {
+		// Its own generator, so a pair of mouths doesn't move in unison.
+		rng := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
+		p.jaw = &jawState{rng: rng, nextEventAt: 1 + rng.Float32()*4}
+	}
 	// A box around the mesh makes the part selectable; it is resized
 	// with every reshape.
 	body := StaticBody3D.New()
@@ -146,22 +174,47 @@ func newSweptPart(kind sweptKind) *sweptPart {
 
 func (p *sweptPart) Node() Node3D.Instance { return p.node }
 
-// Process: a swept part has no idle animation of its own.
-func (p *sweptPart) Process(delta float32) {}
+// Process moves a mouth; every other swept part is still.
+func (p *sweptPart) Process(delta float32) {
+	if p.jaw == nil {
+		return
+	}
+	p.clock += delta
+	open := p.jaw.openness(p.clock)
+	if open == p.gape {
+		return
+	}
+	p.gape = open
+	if p.profile.Jaw {
+		p.build(false) // the halves part at the hinge
+		return
+	}
+	p.view.AsNode3D().SetRotation(Euler.Radians{X: Angle.Radians(-open * sweptSniffLift)})
+}
 
 func (p *sweptPart) Shape() critter.PartShape { return p.shape }
 
 // SetShape rebuilds the mesh and its selection box for a new shape.
 func (p *sweptPart) SetShape(shape critter.PartShape) {
 	p.shape = shape.Clamped()
+	p.build(true)
+}
+
+// build uploads the mesh for the current shape and gape. The selection
+// box follows the shape only (resize), not the passing motion.
+func (p *sweptPart) build(resize bool) {
 	// A fan spends its triangles across its blades.
 	rings, around := 12, 10
 	if p.profile.Fan > 1 {
 		rings, around = 8, 8
 	}
-	m := critter.BuildSweptMesh(p.shape, p.profile, rings, around)
+	profile := p.profile
+	if profile.Jaw {
+		profile.Spread += p.gape * sweptJawGape
+	}
+	m := critter.BuildSweptMesh(p.shape, profile, rings, around)
 	UploadCritterMesh(p.mesh, m)
-	if len(m.Verts) == 0 {
+	if len(m.Verts) == 0 || !resize {
 		return
 	}
 	lo, hi := m.Verts[0], m.Verts[0]

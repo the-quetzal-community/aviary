@@ -439,6 +439,23 @@ func demoCritter() []devStep {
 				}
 			}
 		}),
+		// Mouths move by themselves: within a simulated minute every one
+		// has opened (or sniffed), and is still a whole mesh afterwards.
+		do(func(s *devShot, w *Client) {
+			for _, kind := range sweptKinds {
+				if kind.tab != "muzzles" {
+					continue
+				}
+				part := w.CritterEditor.animatedParts[swept(w, kind.design)[0]].(*sweptPart)
+				moved := false
+				for i := 0; i < 3000; i++ {
+					part.Process(0.02)
+					moved = moved || part.gape > 0
+				}
+				s.check(moved, "%s never moved", kind.design)
+				s.check(part.mesh.AsMesh().GetSurfaceCount() == 1, "%s lost its mesh while moving", kind.design)
+			}
+		}),
 		waitFrames(6),
 		snap("kinds"),
 	}
