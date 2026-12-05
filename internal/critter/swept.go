@@ -85,7 +85,7 @@ func (s PartShape) Tip() Vec3 { return s.TipFor(SweptProfile{}) }
 func (s PartShape) TipFor(p SweptProfile) Vec3 {
 	length, curl, _ := s.DimsFor(p)
 	pos, _ := arcPoint(length, curl, 1)
-	return pos
+	return lean(pos, p.handleAngle())
 }
 
 // WithTip returns s re-solved so its centre line ends at the local
@@ -99,6 +99,9 @@ func (s PartShape) WithTip(y, z float32) PartShape {
 
 // WithTipFor is WithTip for a part of profile p.
 func (s PartShape) WithTipFor(p SweptProfile, y, z float32) PartShape {
+	// Solve in the frame of the blade the handle sits on.
+	at := lean(Vec3{Y: y, Z: z}, -p.handleAngle())
+	y, z = at.Y, at.Z
 	chord := math.Hypot(float64(y), float64(z))
 	if chord < 1e-5 {
 		return s
@@ -142,10 +145,81 @@ func (s PartShape) WithGirthFor(p SweptProfile, r float32) PartShape {
 // of its own half-depth: 0 centres it on the arc (horn, fin), 1 makes
 // the arc the section's edge with the rest hanging toward the inside
 // of a positive curl — a wing's leading edge with the membrane behind.
+//
+// Root and Peak give the part a narrow root: the section starts at
+// Root × its full size and swells to full by Peak (a fraction of the
+// length) before the taper closes it — a paddle, a knobbed rod, a
+// diamond plate. Root 0 (or 1) means no narrowing.
+//
+// Fan repeats the whole blade Fan times from the same root, spread
+// evenly over Spread radians within the bend plane: a crest, a plume,
+// a fork (Fan 2). Fan 0 or 1 is a single blade.
 type SweptProfile struct {
 	Side, Depth, Taper float32
 	Length, Girth      float32
 	Hang               float32
+	Root, Peak         float32
+	Fan                int
+	Spread             float32
+}
+
+// rooted reports whether the profile narrows toward its root.
+func (p SweptProfile) rooted() bool { return p.Root > 0 && p.Root < 1 && p.Peak > 0 }
+
+// width is the section's size at u ∈ [0,1] as a fraction of the base
+// radius: the root swell times the taper toward the tip.
+func (p SweptProfile) width(u float32) float32 {
+	w := float32(math.Pow(float64(1-u), float64(p.Taper)))
+	if p.rooted() {
+		t := clampf(u/p.Peak, 0, 1)
+		// The later the peak, the later the swell begins: a late peak
+		// is a knob on a stalk, not a long even widening.
+		if late := p.Peak - 0.5; late > 0 {
+			t = float32(math.Pow(float64(t), float64(1+4*late)))
+		}
+		w *= p.Root + (1-p.Root)*t*t*(3-2*t)
+	}
+	return w
+}
+
+// handleU is where along the length the thickness handle rides: the
+// base, or the widest point of a part with a narrow root (whose base
+// is too small to hold on to).
+func (p SweptProfile) handleU() float32 {
+	if p.rooted() {
+		return min(p.Peak, 0.9)
+	}
+	return 0
+}
+
+// blades is the number of blades in the fan (at least 1).
+func (p SweptProfile) blades() int {
+	if p.Fan < 2 {
+		return 1
+	}
+	return min(p.Fan, 9)
+}
+
+// bladeAngle is blade i's lean within the bend plane.
+func (p SweptProfile) bladeAngle(i int) float32 {
+	n := p.blades()
+	if n < 2 {
+		return 0
+	}
+	return p.Spread * (float32(i)/float32(n-1) - 0.5)
+}
+
+// handleAngle is the lean of the blade the sculpt handles sit on: the
+// middle one, or for an even fan the one just past the middle.
+func (p SweptProfile) handleAngle() float32 { return p.bladeAngle(p.blades() / 2) }
+
+// lean rotates v about X by angle (within the bend plane).
+func lean(v Vec3, angle float32) Vec3 {
+	if angle == 0 {
+		return v
+	}
+	c, s := float32(math.Cos(float64(angle))), float32(math.Sin(float64(angle)))
+	return Vec3{X: v.X, Y: v.Y*c - v.Z*s, Z: v.Y*s + v.Z*c}
 }
 
 func (p SweptProfile) lengthScale() float32 {
@@ -174,16 +248,25 @@ func (p SweptProfile) girthReach() float32 {
 }
 
 // GirthHandle is the local-space position of the thickness handle for
-// shape s.
+// shape s: on the far edge of the section at handleU.
 func (p SweptProfile) GirthHandle(s PartShape) Vec3 {
-	_, _, girth := s.DimsFor(p)
-	return Vec3{Y: girth * p.girthReach()}
+	length, curl, girth := s.DimsFor(p)
+	u := p.handleU()
+	pos, normal := arcPoint(length, curl, u)
+	r := girth * p.width(u) * p.girthReach()
+	return lean(Vec3{Y: pos.Y + normal.Y*r, Z: pos.Z + normal.Z*r}, p.handleAngle())
 }
 
 // GirthAt inverts GirthHandle: the base radius that puts the thickness
-// handle at local height y (zero once it is dragged past the arc).
-func (p SweptProfile) GirthAt(y float32) float32 {
-	r := y / p.girthReach()
+// handle of shape s at the local point (y, z) in the bend plane (zero
+// once it is dragged past the arc).
+func (p SweptProfile) GirthAt(s PartShape, y, z float32) float32 {
+	length, curl, _ := s.DimsFor(p)
+	u := p.handleU()
+	pos, normal := arcPoint(length, curl, u)
+	at := lean(Vec3{Y: y, Z: z}, -p.handleAngle())
+	along := (at.Y-pos.Y)*normal.Y + (at.Z-pos.Z)*normal.Z
+	r := along / (p.width(u) * p.girthReach())
 	if r < 0 {
 		return 0
 	}
@@ -201,12 +284,40 @@ var (
 	// ProfileWing is a broad membrane hanging behind the arc, which is
 	// its leading edge.
 	ProfileWing = SweptProfile{Side: 0.07, Depth: 3, Taper: 0.4, Length: 2, Hang: 1}
+
+	// ProfileEar is a thin rounded paddle on a narrower root.
+	ProfileEar = SweptProfile{Side: 0.15, Depth: 1.5, Taper: 0.5, Root: 0.5, Peak: 0.45, Girth: 1.3}
+	// ProfileAntenna is a thin rod ending in a small knob.
+	ProfileAntenna = SweptProfile{Side: 1, Depth: 1, Taper: 0.2, Root: 0.25, Peak: 0.88, Length: 1.8, Girth: 0.5}
+	// ProfileWhiskers is three thin rods fanned from one root.
+	ProfileWhiskers = SweptProfile{Side: 1, Depth: 1, Taper: 1, Length: 1.4, Girth: 0.12, Fan: 3, Spread: 0.7}
+	// ProfileClub is a long rod that swells into a knob near its end.
+	ProfileClub = SweptProfile{Side: 1, Depth: 1, Taper: 0.2, Root: 0.22, Peak: 0.85, Length: 2.4, Girth: 2.4}
+	// ProfilePlate is a flat diamond standing on a narrow root.
+	ProfilePlate = SweptProfile{Side: 0.14, Depth: 2.2, Taper: 1, Root: 0.35, Peak: 0.4, Length: 0.9, Girth: 1.2}
+	// ProfileCrest is five spines fanned from one root.
+	ProfileCrest = SweptProfile{Side: 0.35, Depth: 1, Taper: 1, Girth: 0.7, Fan: 5, Spread: 1.5}
+	// ProfileFeather is a long flat blade on a thin quill.
+	ProfileFeather = SweptProfile{Side: 0.05, Depth: 1.3, Taper: 0.5, Root: 0.15, Peak: 0.35, Length: 2}
+	// ProfilePlume is five feathers fanned from one root.
+	ProfilePlume = SweptProfile{Side: 0.05, Depth: 1.3, Taper: 0.5, Root: 0.15, Peak: 0.35, Length: 2, Fan: 5, Spread: 1.2}
+	// ProfileFlipper is a thick rounded paddle.
+	ProfileFlipper = SweptProfile{Side: 0.22, Depth: 1.7, Taper: 0.5, Root: 0.55, Peak: 0.5, Length: 1.6, Girth: 1.2}
+	// ProfileFluke is two blades forking from one root.
+	ProfileFluke = SweptProfile{Side: 0.16, Depth: 2, Taper: 0.6, Length: 1.3, Fan: 2, Spread: 1.5}
 )
 
-// BuildSweptMesh builds the part: `rings` cross-sections of
-// `segmentsAround` vertices each along the arc, closed by a single
-// tip vertex. The base is left open and sunk a little below the
-// origin so it stays buried in a curved body surface.
+// Profiles lists every swept profile (for tests and tools).
+var Profiles = []SweptProfile{
+	ProfileHorn, ProfileFin, ProfileTail, ProfileWing,
+	ProfileEar, ProfileAntenna, ProfileWhiskers, ProfileClub, ProfilePlate,
+	ProfileCrest, ProfileFeather, ProfilePlume, ProfileFlipper, ProfileFluke,
+}
+
+// BuildSweptMesh builds the part: for each blade of the fan, `rings`
+// cross-sections of `segmentsAround` vertices each along the arc,
+// closed by a single tip vertex. The base is left open and sunk a
+// little below the origin so it stays buried in a curved body surface.
 func BuildSweptMesh(s PartShape, p SweptProfile, rings, segmentsAround int) Mesh {
 	if rings < 2 {
 		rings = 2
@@ -215,53 +326,59 @@ func BuildSweptMesh(s PartShape, p SweptProfile, rings, segmentsAround int) Mesh
 		segmentsAround = 3
 	}
 	length, curl, girth := s.DimsFor(p)
-	verts := make([]Vec3, 0, (rings+1)*segmentsAround+1)
+	blades := p.blades()
+	perBlade := (rings+1)*segmentsAround + 1
+	verts := make([]Vec3, 0, blades*perBlade)
 	normals := make([]Vec3, 0, cap(verts))
-	ring := func(pos, normal Vec3, radius float32) {
-		for j := 0; j < segmentsAround; j++ {
-			a := 2 * math.Pi * float64(j) / float64(segmentsAround)
-			cs, sn := float32(math.Cos(a)), float32(math.Sin(a))
-			sx, sy := radius*p.Side*cs, radius*p.Depth*(sn+p.Hang)
-			verts = append(verts, Vec3{
-				X: pos.X + sx,
-				Y: pos.Y + normal.Y*sy,
-				Z: pos.Z + normal.Z*sy,
-			})
-			// Ellipse normal: the gradient of the implicit section.
-			nx, ny := cs/p.Side, sn/p.Depth
-			normals = append(normals, normalise(Vec3{X: nx, Y: normal.Y * ny, Z: normal.Z * ny}))
+	indices := make([]int32, 0, blades*(rings*segmentsAround*6+segmentsAround*3))
+	for blade := 0; blade < blades; blade++ {
+		angle := p.bladeAngle(blade)
+		first := int32(len(verts))
+		ring := func(pos, normal Vec3, radius float32) {
+			for j := 0; j < segmentsAround; j++ {
+				a := 2 * math.Pi * float64(j) / float64(segmentsAround)
+				cs, sn := float32(math.Cos(a)), float32(math.Sin(a))
+				sx, sy := radius*p.Side*cs, radius*p.Depth*(sn+p.Hang)
+				verts = append(verts, lean(Vec3{
+					X: pos.X + sx,
+					Y: pos.Y + normal.Y*sy,
+					Z: pos.Z + normal.Z*sy,
+				}, angle))
+				// Ellipse normal: the gradient of the implicit section.
+				nx, ny := cs/p.Side, sn/p.Depth
+				normals = append(normals, lean(normalise(Vec3{X: nx, Y: normal.Y * ny, Z: normal.Z * ny}), angle))
+			}
 		}
-	}
-	// Buried skirt ring, then the rings along the arc (the last ring
-	// stops short of the tip, which is a single shared vertex).
-	ring(Vec3{Z: -girth * 0.5}, Vec3{Y: 1}, girth)
-	for i := 0; i < rings; i++ {
-		u := float32(i) / float32(rings)
-		pos, normal := arcPoint(length, curl, u)
-		ring(pos, normal, girth*float32(math.Pow(float64(1-u), float64(p.Taper))))
-	}
-	tip := int32(len(verts))
-	tipPos, tipNormal := arcPoint(length, curl, 1)
-	verts = append(verts, tipPos)
-	// Tip normal points along the tangent (perpendicular to the
-	// in-plane normal, within the YZ plane).
-	normals = append(normals, Vec3{Y: -tipNormal.Z, Z: tipNormal.Y})
+		// Buried skirt ring, then the rings along the arc (the last ring
+		// stops short of the tip, which is a single shared vertex).
+		ring(Vec3{Z: -girth * p.width(0) * 0.5}, Vec3{Y: 1}, girth*p.width(0))
+		for i := 0; i < rings; i++ {
+			u := float32(i) / float32(rings)
+			pos, normal := arcPoint(length, curl, u)
+			ring(pos, normal, girth*p.width(u))
+		}
+		tip := int32(len(verts))
+		tipPos, tipNormal := arcPoint(length, curl, 1)
+		verts = append(verts, lean(tipPos, angle))
+		// Tip normal points along the tangent (perpendicular to the
+		// in-plane normal, within the YZ plane).
+		normals = append(normals, lean(Vec3{Y: -tipNormal.Z, Z: tipNormal.Y}, angle))
 
-	indices := make([]int32, 0, rings*segmentsAround*6+segmentsAround*3)
-	for i := 0; i < rings; i++ {
-		base0 := int32(i * segmentsAround)
-		base1 := int32((i + 1) * segmentsAround)
+		for i := 0; i < rings; i++ {
+			base0 := first + int32(i*segmentsAround)
+			base1 := first + int32((i+1)*segmentsAround)
+			for j := 0; j < segmentsAround; j++ {
+				jn := int32((j + 1) % segmentsAround)
+				a, b := base0+int32(j), base0+jn
+				c, d := base1+int32(j), base1+jn
+				indices = append(indices, a, c, d, a, d, b)
+			}
+		}
+		last := first + int32(rings*segmentsAround)
 		for j := 0; j < segmentsAround; j++ {
 			jn := int32((j + 1) % segmentsAround)
-			a, b := base0+int32(j), base0+jn
-			c, d := base1+int32(j), base1+jn
-			indices = append(indices, a, c, d, a, d, b)
+			indices = append(indices, last+int32(j), tip, last+jn)
 		}
-	}
-	last := int32(rings * segmentsAround)
-	for j := 0; j < segmentsAround; j++ {
-		jn := int32((j + 1) % segmentsAround)
-		indices = append(indices, last+int32(j), tip, last+jn)
 	}
 	return Mesh{Verts: verts, Normals: normals, Indices: indices}
 }

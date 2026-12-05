@@ -149,7 +149,7 @@ func (ce *CritterEditor) updateShapeHandles() {
 			case shapeHandleTip:
 				next = next.WithTipFor(part.profile, y, z)
 			case shapeHandleGirth:
-				next = next.WithGirthFor(part.profile, part.profile.GirthAt(y))
+				next = next.WithGirthFor(part.profile, part.profile.GirthAt(part.shape, y, z))
 			}
 			if next != part.shape {
 				ce.shape.dirty = true

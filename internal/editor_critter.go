@@ -681,7 +681,8 @@ func (ce *CritterEditor) SelectDesign(mode Mode, design string) {
 		ce.Preview.AsNode3D().SetVisible(false)
 		ce.MirrorPreview.AsNode3D().SetVisible(false)
 		return
-	case BuiltinHornDesign, BuiltinFinDesign, BuiltinTailDesign, BuiltinWingDesign:
+	}
+	if _, ok := sweptKindFor(design); ok {
 		// Parametric parts preview as their neutral primitive, through
 		// the same hover + click flow as the eyes.
 		ce.setProceduralPreview(&ce.Preview, design, newProceduralPart(design).Node())
@@ -773,41 +774,16 @@ func (ce *CritterEditor) BuiltinDesigns(mode Mode, tab string) []BuiltinDesign {
 			},
 		}
 	case "sensory":
-		return []BuiltinDesign{
+		return append([]BuiltinDesign{
 			{
 				Resource: BuiltinEyesDesign,
 				Icon:     "res://ui/aerials.svg",
 				Label:    "Procedural Eyes",
 			},
-		}
-	case "antlers":
-		return []BuiltinDesign{
-			{
-				Resource: BuiltinHornDesign,
-				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinHornDesign) },
-				Label:    "Horn",
-			},
-			{
-				Resource: BuiltinTailDesign,
-				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinTailDesign) },
-				Label:    "Tail",
-			},
-		}
-	case "gliders":
-		return []BuiltinDesign{
-			{
-				Resource: BuiltinFinDesign,
-				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinFinDesign) },
-				Label:    "Fin",
-			},
-			{
-				Resource: BuiltinWingDesign,
-				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinWingDesign) },
-				Label:    "Wing",
-			},
-		}
+		}, sweptTiles(tab)...)
 	}
-	return nil
+	// Parametric parts: tiles rendered from their neutral primitives.
+	return sweptTiles(tab)
 }
 
 // SliderConfig + SliderHandle stay only because the Editor
@@ -2154,16 +2130,9 @@ func newProceduralPart(design string) proceduralParter {
 	switch design {
 	case BuiltinEyesDesign:
 		return newEyePart(0)
-	case BuiltinHornDesign:
-		return newSweptPart(critter.ProfileHorn)
-	case BuiltinFinDesign:
-		return newSweptPart(critter.ProfileFin)
-	case BuiltinTailDesign:
-		tail := newSweptPart(critter.ProfileTail)
-		tail.bodyColour = true
-		return tail
-	case BuiltinWingDesign:
-		return newSweptPart(critter.ProfileWing)
+	}
+	if kind, ok := sweptKindFor(design); ok {
+		return newSweptPart(kind)
 	}
 	return nil
 }

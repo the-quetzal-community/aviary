@@ -402,14 +402,54 @@ func demoCritter() []devStep {
 				return
 			}
 			w.ui.SetMode(ModeGeometry)
-			for i, tab := range w.ui.Editor.Tabs.AsNode().GetChildren() {
-				if tab.Name() == "antlers" {
-					w.ui.Editor.Tabs.SetCurrentTab(i)
+			showTab(w, "antlers")
+		}),
+		waitFrames(6),
+		snap("antlers"),
+		do(func(s *devShot, w *Client) { showTab(w, "gliders") }),
+		waitFrames(6),
+		snap("gliders"),
+		do(func(s *devShot, w *Client) { showTab(w, "sensory") }),
+		waitFrames(6),
+		snap("sensory"),
+		// Every parametric kind builds, attaches and survives a sculpt.
+		do(func(s *devShot, w *Client) {
+			ce := w.CritterEditor
+			for i, kind := range sweptKinds {
+				at := Vector3.New(0.3, 0.6, Float.X(i)*0.15-0.9)
+				_, ok := ce.place(ce.body.ClosestAnchor(at), kind.design)
+				s.check(ok, "%s not placed", kind.design)
+			}
+		}),
+		until("every parametric kind attached", func(w *Client) bool {
+			for _, kind := range sweptKinds {
+				if len(swept(w, kind.design)) == 0 {
+					return false
+				}
+			}
+			return true
+		}),
+		do(func(s *devShot, w *Client) {
+			for _, kind := range sweptKinds {
+				for _, id := range swept(w, kind.design) {
+					w.CritterEditor.publishShape(id, critter.PartShape{Length: 0.4, Curl: 0.9, Girth: 0.2}, true)
 				}
 			}
 		}),
 		waitFrames(6),
-		snap("antlers"),
+		snap("kinds"),
+	}
+}
+
+// showTab brings one of the explorer's tabs to the front (windowed runs only).
+func showTab(w *Client, name string) {
+	if w.ui == nil {
+		return
+	}
+	for i, tab := range w.ui.Editor.Tabs.AsNode().GetChildren() {
+		if tab.Name() == name {
+			w.ui.Editor.Tabs.SetCurrentTab(i)
+		}
 	}
 }
 

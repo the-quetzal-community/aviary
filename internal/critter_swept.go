@@ -14,18 +14,73 @@ import (
 	"the.quetzal.community/aviary/internal/critter"
 )
 
-// Parametric critter parts: a horn, a fin, a tail and a wing, each a
+// Parametric critter parts (sweptKinds below): each a
 // section swept along an arc (critter.BuildSweptMesh) that the player sculpts with handles in
 // the editor (editor_critter_shape.go). They start as neutral primitives —
-// a plain cone, blade, rod and membrane — and take the body's skin
-// colours (the tail the first, like the body it continues; the rest the
-// second); what they become is the player's doing.
+// a plain cone, blade, rod, paddle, fan — and take the body's skin
+// colours; what they become is the player's doing.
 const (
 	BuiltinHornDesign = "procedural://critter/horn"
 	BuiltinFinDesign  = "procedural://critter/fin"
 	BuiltinTailDesign = "procedural://critter/tail"
 	BuiltinWingDesign = "procedural://critter/wing"
 )
+
+// sweptKind is one parametric part the explorer offers: its design
+// sentinel, the tab its tile sits in, the profile it sweeps, and whether
+// it wears the body's first skin colour (parts that read as a
+// continuation of the body) rather than the second.
+type sweptKind struct {
+	design     string
+	tab        string
+	profile    critter.SweptProfile
+	bodyColour bool
+}
+
+// sweptKinds is every parametric part, in tile order. The design strings
+// are wire format: never rename one.
+var sweptKinds = []sweptKind{
+	{"procedural://critter/ear", "sensory", critter.ProfileEar, true},
+	{"procedural://critter/antenna", "sensory", critter.ProfileAntenna, false},
+	{"procedural://critter/whiskers", "sensory", critter.ProfileWhiskers, false},
+
+	{BuiltinHornDesign, "antlers", critter.ProfileHorn, false},
+	{BuiltinTailDesign, "antlers", critter.ProfileTail, true},
+	{"procedural://critter/club", "antlers", critter.ProfileClub, true},
+	{"procedural://critter/plate", "antlers", critter.ProfilePlate, false},
+	{"procedural://critter/crest", "antlers", critter.ProfileCrest, false},
+
+	{BuiltinFinDesign, "gliders", critter.ProfileFin, false},
+	{BuiltinWingDesign, "gliders", critter.ProfileWing, false},
+	{"procedural://critter/feather", "gliders", critter.ProfileFeather, false},
+	{"procedural://critter/plume", "gliders", critter.ProfilePlume, false},
+	{"procedural://critter/flipper", "gliders", critter.ProfileFlipper, true},
+	{"procedural://critter/fluke", "gliders", critter.ProfileFluke, true},
+}
+
+func sweptKindFor(design string) (sweptKind, bool) {
+	for _, kind := range sweptKinds {
+		if kind.design == design {
+			return kind, true
+		}
+	}
+	return sweptKind{}, false
+}
+
+// sweptTiles is the explorer tiles for the parametric parts of one tab,
+// each a render of its neutral primitive.
+func sweptTiles(tab string) []BuiltinDesign {
+	var tiles []BuiltinDesign
+	for _, kind := range sweptKinds {
+		if kind.tab == tab {
+			tiles = append(tiles, BuiltinDesign{
+				Resource: kind.design,
+				Render:   func() Node3D.Instance { return sweptIconSubject(kind.design) },
+			})
+		}
+	}
+	return tiles
+}
 
 // shapeToWire / shapeFromWire carry a PartShape in Change.Mirror (a slot
 // critter parts never used, zero in every older record — which decodes
@@ -54,14 +109,16 @@ type sweptPart struct {
 	bodyColour bool
 }
 
-func newSweptPart(profile critter.SweptProfile) *sweptPart {
+func newSweptPart(kind sweptKind) *sweptPart {
+	profile := kind.profile
 	p := &sweptPart{
-		node:     Node3D.New(),
-		mesh:     ArrayMesh.New(),
-		box:      BoxShape3D.New(),
-		collider: CollisionShape3D.New(),
-		material: StandardMaterial3D.New(),
-		profile:  profile,
+		bodyColour: kind.bodyColour,
+		node:       Node3D.New(),
+		mesh:       ArrayMesh.New(),
+		box:        BoxShape3D.New(),
+		collider:   CollisionShape3D.New(),
+		material:   StandardMaterial3D.New(),
+		profile:    profile,
 	}
 	p.material.AsBaseMaterial3D().SetRoughness(0.6)
 	mi := MeshInstance3D.New()
@@ -91,7 +148,12 @@ func (p *sweptPart) Shape() critter.PartShape { return p.shape }
 // SetShape rebuilds the mesh and its selection box for a new shape.
 func (p *sweptPart) SetShape(shape critter.PartShape) {
 	p.shape = shape.Clamped()
-	m := critter.BuildSweptMesh(p.shape, p.profile, 12, 10)
+	// A fan spends its triangles across its blades.
+	rings, around := 12, 10
+	if p.profile.Fan > 1 {
+		rings, around = 8, 8
+	}
+	m := critter.BuildSweptMesh(p.shape, p.profile, rings, around)
 	UploadCritterMesh(p.mesh, m)
 	if len(m.Verts) == 0 {
 		return

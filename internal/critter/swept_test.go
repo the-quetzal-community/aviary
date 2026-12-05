@@ -33,7 +33,7 @@ func TestSweptWindingMatchesBody(t *testing.T) {
 	if f := frontFacesOutward(New().BuildMesh(24, 12)); f < 0.99 {
 		t.Fatalf("body tube reference winding: %.2f front-facing", f)
 	}
-	for _, p := range []SweptProfile{ProfileHorn, ProfileFin, ProfileTail, ProfileWing} {
+	for _, p := range Profiles {
 		for _, s := range []PartShape{{}, {Curl: 2, Girth: -1}, {Curl: -3, Length: 1, Girth: -1}} {
 			// A blade wider than its bend radius folds over itself on the
 			// inside of a tight curl, so a few faces legitimately invert.
@@ -88,14 +88,15 @@ func TestSweptClampsHostileShape(t *testing.T) {
 // Every profile's handles must round-trip through its own neutral
 // primitive: where a handle sits is where dragging it there leaves it.
 func TestSweptProfileHandlesRoundTrip(t *testing.T) {
-	for _, p := range []SweptProfile{ProfileHorn, ProfileFin, ProfileTail, ProfileWing} {
+	for _, p := range Profiles {
 		for _, s := range []PartShape{{}, {Length: 1, Curl: 1.2, Girth: 0.5}, {Length: -1, Curl: -2.5, Girth: -1}} {
 			tip := s.TipFor(p)
 			got := s.WithTipFor(p, tip.Y, tip.Z)
 			if math.Abs(float64(got.Length-s.Length)) > 1e-3 || math.Abs(float64(got.Curl-s.Curl)) > 1e-3 {
 				t.Errorf("profile %+v: WithTipFor(TipFor(%+v)) = %+v", p, s, got)
 			}
-			got = s.WithGirthFor(p, p.GirthAt(p.GirthHandle(s).Y))
+			handle := p.GirthHandle(s)
+			got = s.WithGirthFor(p, p.GirthAt(s, handle.Y, handle.Z))
 			if math.Abs(float64(got.Girth-s.Girth)) > 1e-3 {
 				t.Errorf("profile %+v: girth handle round trip %+v = %+v", p, s, got)
 			}
@@ -119,5 +120,39 @@ func TestSweptHornUnchangedByProfileScales(t *testing.T) {
 	x, _, z := (PartShape{Length: 1, Girth: 1}).Dims()
 	if a != x || c != z {
 		t.Fatalf("horn dims %v %v, want %v %v", a, c, x, z)
+	}
+}
+
+// A fan is its single blade repeated: same vertex count per blade, and
+// the handle blade's tip is a vertex of the mesh.
+func TestSweptFanRepeatsTheBlade(t *testing.T) {
+	single := ProfileCrest
+	single.Fan = 0
+	one := BuildSweptMesh(PartShape{}, single, 8, 8)
+	for _, p := range []SweptProfile{ProfileCrest, ProfileFluke, ProfileWhiskers, ProfilePlume} {
+		m := BuildSweptMesh(PartShape{Curl: 0.8}, p, 8, 8)
+		if len(m.Verts) != p.Fan*len(one.Verts) {
+			t.Errorf("fan of %d: %d verts, want %d", p.Fan, len(m.Verts), p.Fan*len(one.Verts))
+		}
+		tip, found := (PartShape{Curl: 0.8}).TipFor(p), false
+		for _, v := range m.Verts {
+			if math.Abs(float64(v.Y-tip.Y))+math.Abs(float64(v.Z-tip.Z))+math.Abs(float64(v.X)) < 1e-5 {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("fan of %d: handle tip %+v is not on the mesh", p.Fan, tip)
+		}
+	}
+}
+
+// A narrow root really is narrower than the widest point, and profiles
+// without one are untouched.
+func TestSweptRootNarrows(t *testing.T) {
+	if w := ProfileEar.width(0); w >= ProfileEar.width(ProfileEar.Peak) {
+		t.Fatalf("ear root %v not narrower than its peak", w)
+	}
+	if ProfileHorn.width(0) != 1 || ProfileHorn.handleU() != 0 {
+		t.Fatalf("horn gained a root")
 	}
 }
