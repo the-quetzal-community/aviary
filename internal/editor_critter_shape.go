@@ -22,7 +22,7 @@ import (
 	"the.quetzal.community/aviary/internal/critter"
 )
 
-// Sculpting a parametric part (horn, fin): selecting one shows two
+// Sculpting a parametric part (horn, fin, tail, wing): selecting one shows two
 // handles on it. Dragging the TIP handle sets its length and curl in one
 // motion; dragging the BASE handle sets its thickness. Twist, scale and
 // position stay with the ordinary gizmo. Every drag is a critter part
@@ -107,10 +107,10 @@ func (ce *CritterEditor) sculptTarget() (Node3D.Instance, *sweptPart, bool) {
 }
 
 // girthHandleLocal is where the base handle sits: on the rim of the base
-// section, on the side away from the curl.
+// section, on the side away from the curl (or, for a wing, on the
+// membrane's trailing edge).
 func girthHandleLocal(part *sweptPart) critter.Vec3 {
-	_, _, girth := part.shape.Dims()
-	return critter.Vec3{Y: -girth * part.profile.Depth}
+	return part.profile.GirthHandle(part.shape)
 }
 
 // updateShapeHandles runs every frame: it shows, places and hover-tests
@@ -147,9 +147,9 @@ func (ce *CritterEditor) updateShapeHandles() {
 			next := part.shape
 			switch ce.shape.drag {
 			case shapeHandleTip:
-				next = next.WithTip(y, z)
+				next = next.WithTipFor(part.profile, y, z)
 			case shapeHandleGirth:
-				next = next.WithGirth(max(-y, 0) / part.profile.Depth)
+				next = next.WithGirthFor(part.profile, part.profile.GirthAt(y))
 			}
 			if next != part.shape {
 				ce.shape.dirty = true
@@ -158,7 +158,7 @@ func (ce *CritterEditor) updateShapeHandles() {
 		}
 	}
 
-	tipWorld, girthWorld := toWorld(part.shape.Tip()), toWorld(girthHandleLocal(part))
+	tipWorld, girthWorld := toWorld(part.shape.TipFor(part.profile)), toWorld(girthHandleLocal(part))
 	ce.shape.tip.SetGlobalPosition(tipWorld)
 	ce.shape.girth.SetGlobalPosition(girthWorld)
 	ce.shape.container.SetVisible(true)

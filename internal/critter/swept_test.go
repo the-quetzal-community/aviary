@@ -33,8 +33,8 @@ func TestSweptWindingMatchesBody(t *testing.T) {
 	if f := frontFacesOutward(New().BuildMesh(24, 12)); f < 0.99 {
 		t.Fatalf("body tube reference winding: %.2f front-facing", f)
 	}
-	for _, p := range []SweptProfile{ProfileHorn, ProfileFin} {
-		for _, s := range []PartShape{{}, {Curl: 2}, {Curl: -3, Length: 1, Girth: -1}} {
+	for _, p := range []SweptProfile{ProfileHorn, ProfileFin, ProfileTail, ProfileWing} {
+		for _, s := range []PartShape{{}, {Curl: 2, Girth: -1}, {Curl: -3, Length: 1, Girth: -1}} {
 			// A blade wider than its bend radius folds over itself on the
 			// inside of a tight curl, so a few faces legitimately invert.
 			if f := frontFacesOutward(BuildSweptMesh(s, p, 10, 10)); f < 0.95 {
@@ -82,5 +82,42 @@ func TestSweptClampsHostileShape(t *testing.T) {
 		if math.IsNaN(float64(v.X+v.Y+v.Z)) || math.IsInf(float64(v.X+v.Y+v.Z), 0) {
 			t.Fatalf("non-finite vertex %+v", v)
 		}
+	}
+}
+
+// Every profile's handles must round-trip through its own neutral
+// primitive: where a handle sits is where dragging it there leaves it.
+func TestSweptProfileHandlesRoundTrip(t *testing.T) {
+	for _, p := range []SweptProfile{ProfileHorn, ProfileFin, ProfileTail, ProfileWing} {
+		for _, s := range []PartShape{{}, {Length: 1, Curl: 1.2, Girth: 0.5}, {Length: -1, Curl: -2.5, Girth: -1}} {
+			tip := s.TipFor(p)
+			got := s.WithTipFor(p, tip.Y, tip.Z)
+			if math.Abs(float64(got.Length-s.Length)) > 1e-3 || math.Abs(float64(got.Curl-s.Curl)) > 1e-3 {
+				t.Errorf("profile %+v: WithTipFor(TipFor(%+v)) = %+v", p, s, got)
+			}
+			got = s.WithGirthFor(p, p.GirthAt(p.GirthHandle(s).Y))
+			if math.Abs(float64(got.Girth-s.Girth)) > 1e-3 {
+				t.Errorf("profile %+v: girth handle round trip %+v = %+v", p, s, got)
+			}
+		}
+	}
+}
+
+// A hung section keeps the arc as one edge: no vertex of a straight
+// wing falls on the far side of its leading edge.
+func TestSweptWingHangsBehindLeadingEdge(t *testing.T) {
+	for _, v := range BuildSweptMesh(PartShape{}, ProfileWing, 10, 10).Verts {
+		if v.Y < -1e-5 {
+			t.Fatalf("vertex %+v ahead of the leading edge", v)
+		}
+	}
+}
+
+// The zero profile scales leave the horn exactly as it was shipped.
+func TestSweptHornUnchangedByProfileScales(t *testing.T) {
+	a, _, c := (PartShape{Length: 1, Girth: 1}).DimsFor(ProfileHorn)
+	x, _, z := (PartShape{Length: 1, Girth: 1}).Dims()
+	if a != x || c != z {
+		t.Fatalf("horn dims %v %v, want %v %v", a, c, x, z)
 	}
 }

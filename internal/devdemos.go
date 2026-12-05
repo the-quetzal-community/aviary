@@ -159,7 +159,7 @@ func demoTerrain() []devStep {
 }
 
 // demoCritter colours the critter through the material sliders, places a
-// mirrored pair of parametric horns and a fin, sculpts the horns (the twin must
+// mirrored pair of parametric horns, a fin, a tail and a pair of wings, sculpts the horns (the twin must
 // follow), and removes the fin — every step through the editor's own calls, so
 // each one is a recorded, replicated mutation.
 func demoCritter() []devStep {
@@ -206,10 +206,27 @@ func demoCritter() []devStep {
 			}
 			ce.recordPlacements(pair...)
 			ce.place(ce.body.ClosestAnchor(Vector3.New(0, 0.7, 0)), BuiltinFinDesign)
+			ce.place(ce.body.ClosestAnchor(Vector3.New(0, 0.4, -1.3)), BuiltinTailDesign)
+			for _, x := range []Float.X{0.5, -0.5} {
+				ce.place(ce.body.ClosestAnchor(Vector3.New(x, 0.5, 0.4)), BuiltinWingDesign)
+			}
 		}),
 		until("horns and fin attached", func(w *Client) bool {
 			horns, fins = swept(w, BuiltinHornDesign), swept(w, BuiltinFinDesign)
 			return len(horns) == 2 && len(fins) == 1
+		}),
+		until("tail and wings attached", func(w *Client) bool {
+			return len(swept(w, BuiltinTailDesign)) == 1 && len(swept(w, BuiltinWingDesign)) == 2
+		}),
+		do(func(s *devShot, w *Client) {
+			ce := w.CritterEditor
+			primary, secondary := skinColours(ce.body.critter)
+			tail := ce.animatedParts[swept(w, BuiltinTailDesign)[0]].(*sweptPart)
+			wing := ce.animatedParts[swept(w, BuiltinWingDesign)[0]].(*sweptPart)
+			s.check(tail.material.AsBaseMaterial3D().AlbedoColor() == primary, "tail does not wear the body colour")
+			s.check(wing.material.AsBaseMaterial3D().AlbedoColor() == secondary, "wing does not wear the second colour")
+			_, ok := ce.mirrorTwin(swept(w, BuiltinWingDesign)[0])
+			s.check(ok, "wing has no mirror twin")
 		}),
 		snap("placed"),
 		do(func(s *devShot, w *Client) {

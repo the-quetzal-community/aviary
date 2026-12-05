@@ -681,7 +681,7 @@ func (ce *CritterEditor) SelectDesign(mode Mode, design string) {
 		ce.Preview.AsNode3D().SetVisible(false)
 		ce.MirrorPreview.AsNode3D().SetVisible(false)
 		return
-	case BuiltinHornDesign, BuiltinFinDesign:
+	case BuiltinHornDesign, BuiltinFinDesign, BuiltinTailDesign, BuiltinWingDesign:
 		// Parametric parts preview as their neutral primitive, through
 		// the same hover + click flow as the eyes.
 		ce.setProceduralPreview(&ce.Preview, design, newProceduralPart(design).Node())
@@ -787,6 +787,11 @@ func (ce *CritterEditor) BuiltinDesigns(mode Mode, tab string) []BuiltinDesign {
 				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinHornDesign) },
 				Label:    "Horn",
 			},
+			{
+				Resource: BuiltinTailDesign,
+				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinTailDesign) },
+				Label:    "Tail",
+			},
 		}
 	case "gliders":
 		return []BuiltinDesign{
@@ -794,6 +799,11 @@ func (ce *CritterEditor) BuiltinDesigns(mode Mode, tab string) []BuiltinDesign {
 				Resource: BuiltinFinDesign,
 				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinFinDesign) },
 				Label:    "Fin",
+			},
+			{
+				Resource: BuiltinWingDesign,
+				Render:   func() Node3D.Instance { return sweptIconSubject(BuiltinWingDesign) },
+				Label:    "Wing",
 			},
 		}
 	}
@@ -2148,6 +2158,12 @@ func newProceduralPart(design string) proceduralParter {
 		return newSweptPart(critter.ProfileHorn)
 	case BuiltinFinDesign:
 		return newSweptPart(critter.ProfileFin)
+	case BuiltinTailDesign:
+		tail := newSweptPart(critter.ProfileTail)
+		tail.bodyColour = true
+		return tail
+	case BuiltinWingDesign:
+		return newSweptPart(critter.ProfileWing)
 	}
 	return nil
 }

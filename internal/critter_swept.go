@@ -14,14 +14,17 @@ import (
 	"the.quetzal.community/aviary/internal/critter"
 )
 
-// Parametric critter parts: a horn and a fin, both a section swept along
-// an arc (critter.BuildSweptMesh) that the player sculpts with handles in
+// Parametric critter parts: a horn, a fin, a tail and a wing, each a
+// section swept along an arc (critter.BuildSweptMesh) that the player sculpts with handles in
 // the editor (editor_critter_shape.go). They start as neutral primitives —
-// a plain cone, a plain blade — and take the body's second skin colour;
-// what they become is the player's doing.
+// a plain cone, blade, rod and membrane — and take the body's skin
+// colours (the tail the first, like the body it continues; the rest the
+// second); what they become is the player's doing.
 const (
 	BuiltinHornDesign = "procedural://critter/horn"
 	BuiltinFinDesign  = "procedural://critter/fin"
+	BuiltinTailDesign = "procedural://critter/tail"
+	BuiltinWingDesign = "procedural://critter/wing"
 )
 
 // shapeToWire / shapeFromWire carry a PartShape in Change.Mirror (a slot
@@ -46,6 +49,9 @@ type sweptPart struct {
 	shape    critter.PartShape
 	tint     Color.RGBA
 	tinted   bool
+	// bodyColour makes the part wear the skin's first colour, not the
+	// second.
+	bodyColour bool
 }
 
 func newSweptPart(profile critter.SweptProfile) *sweptPart {
@@ -99,9 +105,12 @@ func (p *sweptPart) SetShape(shape critter.PartShape) {
 	p.collider.AsNode3D().SetPosition(Vector3.New((lo.X+hi.X)/2, (lo.Y+hi.Y)/2, (lo.Z+hi.Z)/2))
 }
 
-// SetSkinColours implements skinFollower: horns and fins wear the
-// body's second colour.
+// SetSkinColours implements skinFollower: horns, fins and wings wear
+// the body's second colour, a tail the first.
 func (p *sweptPart) SetSkinColours(primary, secondary Color.RGBA) {
+	if p.bodyColour {
+		secondary = primary
+	}
 	if p.tinted {
 		secondary = p.tint
 	}
