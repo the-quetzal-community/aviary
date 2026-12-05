@@ -57,11 +57,27 @@ func tintMeshes(node Node.Instance, tint Color.RGBA, on bool) {
 	if mi, ok := Object.As[MeshInstance3D.Instance](node); ok && mi.Mesh() != Mesh.Nil {
 		mesh := mi.Mesh()
 		for i := 0; i < mesh.GetSurfaceCount(); i++ {
+			base := mesh.SurfaceGetMaterial(i)
+			// A selected part carries its outline as the next pass of
+			// whatever the surface wears (selection.go); it moves to the
+			// material that replaces it.
+			var outline Material.Instance
+			if prev := mi.GetSurfaceOverrideMaterial(i); prev != Material.Nil {
+				outline = prev.NextPass()
+			}
 			if !on {
+				if outline != Material.Nil && base != Material.Nil {
+					plain := base.AsResource().Duplicate()
+					plain.SetResourceName(selectionMaterialName)
+					if m, ok := Object.As[Material.Instance](plain); ok {
+						m.SetNextPass(outline)
+						mi.SetSurfaceOverrideMaterial(i, m)
+						continue
+					}
+				}
 				mi.SetSurfaceOverrideMaterial(i, Material.Nil)
 				continue
 			}
-			base := mesh.SurfaceGetMaterial(i)
 			var tinted Material.Instance
 			if base == Material.Nil {
 				plain := StandardMaterial3D.New()
@@ -74,6 +90,8 @@ func tintMeshes(node Node.Instance, tint Color.RGBA, on bool) {
 			} else {
 				continue // a shader material: nothing generic to tint
 			}
+			tinted.AsResource().SetResourceName("")
+			tinted.SetNextPass(outline)
 			mi.SetSurfaceOverrideMaterial(i, tinted)
 		}
 	}

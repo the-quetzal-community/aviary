@@ -344,6 +344,10 @@ func demoCritter() []devStep {
 		do(func(s *devShot, w *Client) {
 			s.check(w.CritterEditor.body.critter.Weight("skin/hue") == float32(0.08), "painting a part changed the body's hue")
 			w.selection = libraryPart
+			// Selected the way a click selects it, outline and all.
+			if node, ok := libraryPart.Instance(); ok {
+				Select(node.AsNode(), true)
+			}
 			w.CritterEditor.SliderHandle(ModeMaterial, "editing/hue", 0.6, true)
 			w.CritterEditor.SliderHandle(ModeMaterial, "editing/sat", 0.9, true)
 		}),
@@ -354,6 +358,16 @@ func demoCritter() []devStep {
 		do(func(s *devShot, w *Client) {
 			node, _ := libraryPart.Instance()
 			s.check(hasTintOverride(node.AsNode()), "library part has no tinted material")
+			// Clicking away must drop the outline, not the colour; and
+			// selecting it again must not swap the colour for a plain copy.
+			s.check(hasOutline(node.AsNode()), "painting a selected part dropped its outline")
+			Select(node.AsNode(), false)
+			s.check(hasTintOverride(node.AsNode()), "deselecting a painted part cleared its colour")
+			s.check(!hasOutline(node.AsNode()), "deselected part kept its outline")
+			Select(node.AsNode(), true)
+			Select(node.AsNode(), false)
+			s.check(hasTintOverride(node.AsNode()), "reselecting a painted part cleared its colour")
+			Select(node.AsNode(), true)
 		}),
 		snap("painted"),
 		do(func(s *devShot, w *Client) { s.check(w.Undo(), "nothing to undo (part colour)") }),
@@ -362,6 +376,8 @@ func demoCritter() []devStep {
 		}),
 		do(func(s *devShot, w *Client) {
 			node, _ := libraryPart.Instance()
+			// Still selected: what is left is only the outline's stand-in.
+			Select(node.AsNode(), false)
 			s.check(!hasTintOverride(node.AsNode()), "cleared part kept its tinted material")
 			w.selection = 0
 		}),
@@ -409,6 +425,23 @@ func devDemoGroundAhead(w *Client, dist Float.X) Vector3.XYZ {
 	at := Vector3.Add(cam.Origin, Vector3.MulX(Vector3.Normalized(forward), dist))
 	at.Y = w.TerrainEditor.HeightAt(at)
 	return at
+}
+
+// hasOutline reports whether any mesh under node wears the selection outline.
+func hasOutline(node Node.Instance) bool {
+	if mi, ok := Object.As[MeshInstance3D.Instance](node); ok {
+		for i := 0; i < mi.GetSurfaceOverrideMaterialCount(); i++ {
+			if m := mi.GetSurfaceOverrideMaterial(i); m != Material.Nil && m.NextPass() != Material.Nil {
+				return true
+			}
+		}
+	}
+	for _, child := range node.GetChildren() {
+		if hasOutline(child) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasTintOverride reports whether any mesh under node carries a per-instance

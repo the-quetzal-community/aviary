@@ -12,6 +12,15 @@ import (
 	"graphics.gd/variant/Object"
 )
 
+// selectionMaterialName marks the surface override Select makes for a
+// surface that had none: a stand-in that exists only to carry the
+// outline, and is removed with it.
+const selectionMaterialName = "aviary:selection"
+
+func isSelectionMaterial(m Material.Instance) bool {
+	return m.AsResource().ResourceName() == selectionMaterialName
+}
+
 // Select creates a highlight around the given node to indicate selection.
 func Select(node Node.Instance, selected bool) {
 	instance, ok := Object.As[MeshInstance3D.Instance](node)
@@ -43,11 +52,26 @@ func Select(node Node.Instance, selected bool) {
 					shader.SetShaderParameter("texture_albedo", mat.AsBaseMaterial3D().AlbedoTexture())
 					shader.SetShaderParameter("has_texture", true)
 				}
+				// A surface that already wears its own per-instance
+				// material (a painted critter part, critter_tint.go)
+				// keeps it: the outline rides that material instead of
+				// replacing it with a copy of the unpainted one.
+				if own := instance.GetSurfaceOverrideMaterial(i); own != Material.Nil && !isSelectionMaterial(own) {
+					own.SetNextPass(shader.AsMaterial())
+					continue
+				}
 				mat := Resource.Duplicate(source)
+				mat.AsResource().SetResourceName(selectionMaterialName)
 				mat.SetNextPass(shader.AsMaterial())
 				instance.SetSurfaceOverrideMaterial(i, mat)
-			} else {
-				instance.SetSurfaceOverrideMaterial(i, Material.Nil)
+			} else if own := instance.GetSurfaceOverrideMaterial(i); own != Material.Nil {
+				// Only the outline goes; a material the surface had
+				// of its own stays.
+				if isSelectionMaterial(own) {
+					instance.SetSurfaceOverrideMaterial(i, Material.Nil)
+				} else {
+					own.SetNextPass(Material.Nil)
+				}
 			}
 		}
 	}
