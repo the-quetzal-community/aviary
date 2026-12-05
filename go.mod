@@ -7,7 +7,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/webrtc/v4 v4.2.20
-	github.com/quaadgras/velopack-go v0.0.1359-0.20251207061729-389ec7617faf
+	github.com/quaadgras/velopack-go v0.0.1359-0.20261126081656-3ad6812f52ae
 	graphics.gd v0.0.0-20260908081739-db74e15e7572
 	runtime.link v0.0.0-20260902003030-a3f6ecbf8474
 )
