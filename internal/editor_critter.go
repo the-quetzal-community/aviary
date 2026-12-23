@@ -555,6 +555,47 @@ func (ce *CritterEditor) EnableEditor() {
 	ce.workbench.SetGizmos(placementGizmos)
 	ce.ensureLoaded()
 	ce.lighting.resync(ce.lights)
+	ce.frame()
+}
+
+// frame opens the view on the whole critter, parts and all.
+func (ce *CritterEditor) frame() {
+	if ce.rig == nil || ce.body.mesh == MeshInstance3D.Nil {
+		return
+	}
+	// A shape that has just been replayed may not be built yet, and the
+	// parts sit on what is built.
+	ce.body.EnsureFlushed()
+	balls := ce.body.critter.Balls()
+	for id := range ce.body.partAnchors {
+		node, ok := id.Instance()
+		if !ok {
+			continue
+		}
+		lo, hi, found := localVisualBounds(node.AsNode(), node.Transform())
+		if !found {
+			continue
+		}
+		for i := range 8 {
+			corner := lo
+			if i&1 != 0 {
+				corner.X = hi.X
+			}
+			if i&2 != 0 {
+				corner.Y = hi.Y
+			}
+			if i&4 != 0 {
+				corner.Z = hi.Z
+			}
+			balls = append(balls, critter.Ball{At: critter.Vec3{X: float32(corner.X), Y: float32(corner.Y), Z: float32(corner.Z)}})
+		}
+	}
+	origin := ce.body.mesh.AsNode3D().GlobalPosition()
+	for i := range balls {
+		at := &balls[i].At
+		at.X, at.Y, at.Z = at.X+float32(origin.X), at.Y+float32(origin.Y), at.Z+float32(origin.Z)
+	}
+	ce.rig.frameSubject(balls)
 }
 
 func (ce *CritterEditor) ChangeEditor() {

@@ -63,6 +63,11 @@ func (world *Client) StartEditing(subject Subject) {
 	// the model a tiny speck. Per-editor cases below may override (e.g. foliage).
 	switch subject {
 	case Editing.Scenery, Editing.Terrain, Editing.Shelter, Editing.Coaster:
+		if world.Editing == Editing.Critter {
+			// The critter editor's distance suits the critter; a small one
+			// would leave the camera down on the ground out here.
+			world.FocalPoint.Lens.Camera.AsNode3D().SetPosition(Vector3.New(0, 1, cameraDefaultZoom))
+		}
 	default:
 		world.FocalPoint.AsNode3D().SetPosition(Vector3.New(0, 0.9, 0))
 		world.FocalPoint.AsNode3D().SetRotation(Euler.Radians{})

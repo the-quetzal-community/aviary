@@ -37,6 +37,7 @@ SCENARIOS=(
   terrain
   critter
   portrait
+  framing
 )
 
 # Engine errors that are the environment, not Aviary: the dynamic sentry addon

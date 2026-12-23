@@ -1262,8 +1262,11 @@ func (world *Client) finishLoading() {
 	// Ctrl+S), so reopening a world returns you to where you left off. No saved
 	// view ⇒ keep the default framing; XR drives its own camera, so skip it.
 	if !world.xr {
-		if v, err := readSceneView(world.record); err == nil {
+		if v, err := readSceneView(world.record); err == nil && world.suitsSceneView(v) {
 			world.applySceneView(v)
+		} else if world.Editing == Editing.Critter && world.CritterEditor != nil {
+			// The editor opened before its critter had been replayed.
+			world.CritterEditor.frame()
 		}
 	}
 	Viewport.Get(world.AsNode()).SetDisable3d(false)

@@ -23,6 +23,7 @@ type controlVis struct {
 	savedFocalPos   Vector3.XYZ
 	savedFocalRot   Euler.Radians
 	savedLensRot    Euler.Radians
+	savedLensPos    Vector3.XYZ
 	savedCamPos     Vector3.XYZ
 	savedProjection Camera3D.ProjectionType
 
@@ -106,6 +107,7 @@ func (ce *CritterEditor) controlEnter() {
 		cv.savedFocalPos = ce.rig.focalNode().Position()
 		cv.savedFocalRot = ce.rig.focalNode().Rotation()
 		cv.savedLensRot = ce.rig.lensNode().Rotation()
+		cv.savedLensPos = ce.rig.lensNode().Position()
 		cv.savedCamPos = ce.rig.viewportCamera().AsNode3D().Position()
 		cv.savedProjection = ce.rig.viewportCamera().Projection()
 		ce.rig.setMovementLocked(true)
@@ -117,6 +119,7 @@ func (ce *CritterEditor) controlEnter() {
 		ce.rig.lensNode().SetRotation(Euler.Radians{
 			X: Angle.Radians(controlCamPitch),
 		})
+		ce.rig.lensNode().SetPosition(Vector3.Zero)
 		ce.rig.viewportCamera().AsNode3D().SetPosition(Vector3.New(
 			float32(0), controlCamHeight, controlCamDist,
 		))
@@ -176,6 +179,7 @@ func (ce *CritterEditor) controlExit() {
 		ce.rig.focalNode().SetPosition(cv.savedFocalPos)
 		ce.rig.focalNode().SetRotation(cv.savedFocalRot)
 		ce.rig.lensNode().SetRotation(cv.savedLensRot)
+		ce.rig.lensNode().SetPosition(cv.savedLensPos)
 		ce.rig.viewportCamera().AsNode3D().SetPosition(cv.savedCamPos)
 		ce.rig.viewportCamera().SetProjection(cv.savedProjection)
 		ce.rig.setMovementLocked(false)

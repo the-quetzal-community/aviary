@@ -31,6 +31,17 @@ type sceneView struct {
 	FocalAngle Euler.Radians // FocalPoint rotation (yaw)
 	LensAngle  Euler.Radians // Lens rotation (pitch)
 	Camera     Vector3.XYZ   // Camera local position (Z = zoom distance)
+
+	// Added later; absent from (and ignored by) older files.
+	Editor string      `json:",omitempty"` // EditorID of the editor the view was left in
+	Lens   Vector3.XYZ // Lens local position (Y = height of what is looked at)
+}
+
+// suitsSceneView reports whether a saved pose belongs in the open editor.
+// The critter editor frames its own subject, so a view left in some other
+// editor would only point past it, and one left there suits nothing else.
+func (world *Client) suitsSceneView(v sceneView) bool {
+	return (world.Editing == Editing.Critter) == (v.Editor == world.CritterEditor.EditorID())
 }
 
 func sceneViewPath(work musical.WorkID) string {
@@ -75,13 +86,18 @@ func readSceneView(work musical.WorkID) (sceneView, error) {
 
 // captureSceneView reads the current orbit-rig pose. Main-thread only.
 func (world *Client) captureSceneView() sceneView {
-	return sceneView{
+	v := sceneView{
 		Version:    sceneViewVersion,
 		Focus:      world.FocalPoint.AsNode3D().Position(),
 		FocalAngle: world.FocalPoint.AsNode3D().Rotation(),
 		LensAngle:  world.FocalPoint.Lens.AsNode3D().Rotation(),
 		Camera:     world.FocalPoint.Lens.Camera.AsNode3D().Position(),
+		Lens:       world.FocalPoint.Lens.AsNode3D().Position(),
 	}
+	if world.Editing == Editing.Critter && world.CritterEditor != nil {
+		v.Editor = world.CritterEditor.EditorID()
+	}
+	return v
 }
 
 // applySceneView restores a saved orbit-rig pose (mirrors the possess-exit view
@@ -92,4 +108,7 @@ func (world *Client) applySceneView(v sceneView) {
 	world.FocalPoint.AsNode3D().SetRotation(v.FocalAngle)
 	world.FocalPoint.Lens.AsNode3D().SetRotation(v.LensAngle)
 	world.FocalPoint.Lens.Camera.AsNode3D().SetPosition(v.Camera)
+	if v.Editor != "" && world.Editing == Editing.Critter {
+		world.FocalPoint.Lens.AsNode3D().SetPosition(v.Lens)
+	}
 }

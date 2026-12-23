@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"time"
 
+	"graphics.gd/classdb/Input"
+	"graphics.gd/classdb/InputEventMouseButton"
+	"graphics.gd/classdb/InputEventMouseMotion"
 	"graphics.gd/classdb/Material"
 	"graphics.gd/classdb/MeshInstance3D"
 	"graphics.gd/classdb/Node"
@@ -15,6 +18,7 @@ import (
 	"graphics.gd/variant/Float"
 	"graphics.gd/variant/Object"
 	"graphics.gd/variant/Transform3D"
+	"graphics.gd/variant/Vector2"
 	"graphics.gd/variant/Vector3"
 
 	"the.quetzal.community/aviary/internal/critter"
@@ -37,6 +41,7 @@ var devDemos = map[string]func() []devStep{
 	"terrain":  demoTerrain,
 	"critter":  demoCritter,
 	"portrait": demoPortrait,
+	"framing":  demoFraming,
 }
 
 // devDemoDesign is the library model the scenery scenario places: a plain Kenney
@@ -657,4 +662,139 @@ func demoPortrait() []devStep {
 		)
 	}
 	return steps
+}
+
+// demoFraming opens the critter editor on critters of very different sizes
+// and checks that each is seen whole, at a fair size and from an angle, and
+// that orbiting, zooming and the side views still work from there.
+func demoFraming() []devStep {
+	// seen is the share of the screen (0 to 1 each way) the spine covers,
+	// and its middle.
+	seen := func(w *Client) (lo, hi Vector2.XY) {
+		cam := w.FocalPoint.Lens.Camera.Instance
+		size := Viewport.Get(w.AsNode()).GetVisibleRect().Size
+		body := w.CritterEditor.body
+		origin := body.mesh.AsNode3D().GlobalPosition()
+		lo, hi = Vector2.New(9, 9), Vector2.New(-9, -9)
+		for _, b := range body.critter.Bones() {
+			for i := range 6 {
+				p := Vector3.New(b.Pos.X, b.Pos.Y, b.Pos.Z)
+				r := Float.X(b.Radius) * Float.X(1-2*(i%2))
+				switch i / 2 {
+				case 0:
+					p.X += r
+				case 1:
+					p.Y += r
+				case 2:
+					p.Z += r
+				}
+				at := cam.UnprojectPosition(Vector3.Add(origin, p))
+				at = Vector2.New(at.X/size.X, at.Y/size.Y)
+				lo, hi = Vector2.Min(lo, at), Vector2.Max(hi, at)
+			}
+		}
+		return lo, hi
+	}
+	framed := func(label string) []devStep {
+		return []devStep{
+			do(func(s *devShot, w *Client) {
+				w.StartEditing(Editing.Scenery)
+				w.StartEditing(Editing.Critter)
+			}),
+			waitFrames(30),
+			do(func(s *devShot, w *Client) {
+				lo, hi := seen(w)
+				wide, tall := hi.X-lo.X, hi.Y-lo.Y
+				s.logf("%s fills %.2f x %.2f of the screen", label, float64(wide), float64(tall))
+				s.check(lo.X > 0.05 && hi.X < 0.95 && lo.Y > 0.04 && hi.Y < 0.86, "%s is not whole on screen: %v to %v", label, lo, hi)
+				s.check(Float.Abs((lo.X+hi.X)/2-0.5) < 0.08 && Float.Abs((lo.Y+hi.Y)/2-0.5) < 0.12, "%s is off centre: %v to %v", label, lo, hi)
+				s.check(wide > 0.3 || tall > 0.4, "%s is a speck: %.2f x %.2f", label, float64(wide), float64(tall))
+				s.check(!w.cameraGrounded(), "%s: the camera is on the ground", label)
+			}),
+			snap(label),
+		}
+	}
+	resize := func(k float32) devStep {
+		return do(func(s *devShot, w *Client) {
+			b := &w.CritterEditor.body
+			for i, bone := range critter.New().Bones() {
+				b.SetBonePos(i, critter.Vec3{X: bone.Pos.X * k, Y: bone.Pos.Y * k, Z: bone.Pos.Z * k})
+				b.SetBoneRadius(i, bone.Radius*k)
+			}
+		})
+	}
+	button := func(w *Client, index Input.MouseButton, pressed bool) {
+		ev := InputEventMouseButton.New()
+		ev.SetButtonIndex(index)
+		ev.SetPressed(pressed)
+		ev.AsInputEventMouse().SetPosition(Vector2.MulX(Viewport.Get(w.AsNode()).GetVisibleRect().Size, 0.5))
+		Input.ParseInputEvent(ev.AsInputEvent())
+	}
+	var (
+		yaw, pitch Angle.Radians
+		zoom       Float.X
+		view       sceneView
+		lens       Vector3.XYZ
+	)
+	remember := do(func(s *devShot, w *Client) {
+		view, lens = w.captureSceneView(), w.FocalPoint.Lens.AsNode3D().Position()
+		yaw, pitch, zoom = view.FocalAngle.Y, view.LensAngle.X, view.Camera.Z
+	})
+	returned := func(from string) devStep {
+		return do(func(s *devShot, w *Client) {
+			now, at := w.captureSceneView(), w.FocalPoint.Lens.AsNode3D().Position()
+			s.check(Vector3.Distance(now.Focus, view.Focus) < 0.01 && Vector3.Distance(at, lens) < 0.01 &&
+				Vector3.Distance(now.Camera, view.Camera) < 0.01 && Float.Abs(Float.X(now.FocalAngle.Y-view.FocalAngle.Y)) < 0.01,
+				"the view did not come back from %s: %+v %v, was %+v %v", from, now, at, view, lens)
+		})
+	}
+	look := func(name string) devStep {
+		return do(func(s *devShot, w *Client) { w.CritterEditor.SwitchToView(name) })
+	}
+
+	steps := framed("open")
+	steps = append(steps,
+		do(func(s *devShot, w *Client) {
+			lo, hi := seen(w)
+			s.check((hi.X-lo.X) > 1.2*(hi.Y-lo.Y)*9/16, "the critter is seen end on")
+		}),
+		remember,
+		do(func(s *devShot, w *Client) { button(w, Input.MouseButtonWheelUp, true) }),
+		waitFrames(3),
+		do(func(s *devShot, w *Client) {
+			now := w.FocalPoint.Lens.Camera.AsNode3D().Position().Z
+			s.check(now < zoom, "the wheel did not zoom in (%v to %v)", zoom, now)
+			button(w, Input.MouseButtonWheelDown, true)
+			button(w, Input.MouseButtonMiddle, true)
+			ev := InputEventMouseMotion.New()
+			ev.SetRelative(Vector2.New(60, 30))
+			ev.AsInputEventMouse().SetPosition(Vector2.MulX(Viewport.Get(w.AsNode()).GetVisibleRect().Size, 0.5))
+			Input.ParseInputEvent(ev.AsInputEvent())
+		}),
+		waitFrames(3),
+		do(func(s *devShot, w *Client) { button(w, Input.MouseButtonMiddle, false) }),
+		waitFrames(3),
+		do(func(s *devShot, w *Client) {
+			if s.headless {
+				return // with no window there is no pointer to drag
+			}
+			now := w.captureSceneView()
+			s.check(now.FocalAngle.Y < yaw-0.1 && now.LensAngle.X < pitch-0.05, "a middle drag did not orbit: %v %v", now.FocalAngle, now.LensAngle)
+			lo, hi := seen(w)
+			mid := Vector2.MulX(Vector2.Add(lo, hi), 0.5)
+			s.check(mid.X > 0.35 && mid.X < 0.65 && mid.Y > 0.3 && mid.Y < 0.7, "the critter swung off centre while orbiting: %v", mid)
+		}),
+		snap("orbited"),
+		remember,
+		look("ribcage"), waitFrames(10), snap("ribcage"), look("explore"), waitFrames(5), returned("ribcage"),
+		look("control"), waitFrames(10), snap("control"), look("explore"), waitFrames(5), returned("control"),
+		resize(0.3),
+	)
+	steps = append(steps, framed("small")...)
+	steps = append(steps, resize(3))
+	steps = append(steps, framed("large")...)
+	return append(steps, do(func(s *devShot, w *Client) {
+		w.StartEditing(Editing.Scenery)
+		s.check(!w.cameraGrounded(), "leaving the critter editor put the camera on the ground")
+	}))
 }

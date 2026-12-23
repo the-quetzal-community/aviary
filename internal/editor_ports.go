@@ -17,6 +17,7 @@ import (
 	"graphics.gd/variant/Float"
 	"graphics.gd/variant/Vector3"
 
+	"the.quetzal.community/aviary/internal/critter"
 	"the.quetzal.community/aviary/internal/musical"
 )
 
@@ -190,6 +191,10 @@ type CameraRig interface {
 	viewportCamera() Camera3D.Instance
 	setCameraCover(material Material.Instance)
 	applyCoverDefault()
+
+	// frameSubject opens the view on a subject: three-quarters on, and at
+	// the distance where it fills the screen.
+	frameSubject(balls []critter.Ball)
 
 	// setMovementLocked freezes the user's camera-movement input while a
 	// modal view (e.g. the critter chase-cam) drives the focal point itself.

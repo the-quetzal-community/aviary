@@ -731,3 +731,68 @@ func TestMoveLegRestoresSlot(t *testing.T) {
 		t.Error("MoveLeg accepted a no-op or out-of-range move")
 	}
 }
+
+// Whatever a critter's size and build, Frame shows all of it, centred, and
+// large enough to work on, looking at a point on its midline.
+func TestFrame(t *testing.T) {
+	// Three-quarters on and a little from above, as the editor opens.
+	sn, cs := float32(math.Sin(0.9)), float32(math.Cos(0.9))
+	const down, level = 0.31623, 0.94868
+	right := Vec3{X: cs, Z: -sn}
+	back := Vec3{X: sn * level, Y: down, Z: cs * level}
+	up := cross(back, right)
+	const wide, tall = 1.0, 0.48 // most of a 16:9 view, 75 degrees tall
+
+	shaped := func(k, thick float32, upright bool) *Critter {
+		c := New()
+		for i, b := range c.Bones() {
+			p := Vec3{X: b.Pos.X * k, Y: b.Pos.Y * k, Z: b.Pos.Z * k}
+			if upright {
+				p.Y, p.Z = p.Z, p.Y
+			}
+			c.MoveBone(i, p)
+			c.SetBoneRadius(i, b.Radius*k*thick)
+		}
+		c.AppendLeg()
+		return c
+	}
+	for name, c := range map[string]*Critter{
+		"plain": shaped(1, 1, false), "small": shaped(0.2, 1, false), "large": shaped(6, 1, false),
+		"thin": shaped(1, 0.3, false), "round": shaped(0.5, 3, false), "upright": shaped(1, 1, true),
+	} {
+		balls := c.Balls()
+		centre, distance := Frame(balls, right, up, back, wide, tall)
+		if absF(centre.X) > 1e-4 {
+			t.Errorf("%s: looks at %v, off the midline", name, centre)
+		}
+		box := [4]float32{9, -9, 9, -9}
+		for _, b := range balls {
+			for i := range 200 { // points all over the ball
+				y := 1 - 2*(float64(i)+0.5)/200
+				r, a := math.Sqrt(1-y*y), float64(i)*2.39996
+				p := sub(add(b.At, Vec3{
+					X: b.Radius * float32(r*math.Cos(a)), Y: b.Radius * float32(y), Z: b.Radius * float32(r*math.Sin(a)),
+				}), centre)
+				depth := distance - dotV(p, back)
+				if depth <= 0 {
+					t.Fatalf("%s: part of it is behind the camera", name)
+				}
+				x, y2 := dotV(p, right)/depth/wide, dotV(p, up)/depth/tall
+				box = [4]float32{min(box[0], x), max(box[1], x), min(box[2], y2), max(box[3], y2)}
+			}
+		}
+		t.Logf("%s: distance %.2f, fills %.2f x %.2f", name, distance, (box[1]-box[0])/2, (box[3]-box[2])/2)
+		for _, v := range box {
+			if absF(v) > 1.01 {
+				t.Errorf("%s runs out of the view: %v", name, box)
+				break
+			}
+		}
+		if absF(box[0]+box[1]) > 0.15 || absF(box[2]+box[3]) > 0.15 {
+			t.Errorf("%s is off centre: %v", name, box)
+		}
+		if max(box[1]-box[0], box[3]-box[2])/2 < 0.45 {
+			t.Errorf("%s is small in the view: %v", name, box)
+		}
+	}
+}

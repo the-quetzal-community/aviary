@@ -684,3 +684,100 @@ func normalise(v Vec3) Vec3 {
 	}
 	return Vec3{X: v.X / l, Y: v.Y / l, Z: v.Z / l}
 }
+
+// Ball is a round piece of the critter's outline: a point and how far the
+// skin stands off it.
+type Ball struct {
+	At     Vec3
+	Radius float32
+}
+
+// Balls covers the body and both sides of every leg with balls, a quick
+// stand-in for the outline of the whole critter in body space.
+func (c *Critter) Balls() []Ball {
+	const along = 24
+	balls := make([]Ball, 0, along+6*len(c.legs))
+	for i := range along {
+		s := c.sampleSpineAt(float32(i) / (along - 1))
+		balls = append(balls, Ball{s.pos, s.radius})
+	}
+	for _, leg := range c.legs {
+		for _, b := range []Ball{{leg.Hip, leg.HipRadius}, {leg.Knee, leg.KneeRadius}, {leg.Foot, leg.FootRadius}} {
+			balls = append(balls, b, Ball{Vec3{X: -b.At.X, Y: b.At.Y, Z: b.At.Z}, b.Radius})
+		}
+	}
+	return balls
+}
+
+// middle is the middle of the box around the balls, and how far they
+// stretch from it.
+func middle(balls []Ball) (centre Vec3, reach float32) {
+	inf := float32(math.Inf(1))
+	lo, hi := Vec3{X: inf, Y: inf, Z: inf}, Vec3{X: -inf, Y: -inf, Z: -inf}
+	for _, b := range balls {
+		lo = Vec3{X: min(lo.X, b.At.X-b.Radius), Y: min(lo.Y, b.At.Y-b.Radius), Z: min(lo.Z, b.At.Z-b.Radius)}
+		hi = Vec3{X: max(hi.X, b.At.X+b.Radius), Y: max(hi.Y, b.At.Y+b.Radius), Z: max(hi.Z, b.At.Z+b.Radius)}
+	}
+	centre = Vec3{X: (lo.X + hi.X) / 2, Y: (lo.Y + hi.Y) / 2, Z: (lo.Z + hi.Z) / 2}
+	for _, b := range balls {
+		p := sub(b.At, centre)
+		reach = max(reach, float32(math.Sqrt(float64(dotV(p, p))))+b.Radius)
+	}
+	return centre, reach
+}
+
+// frameStandoff is the closest Frame comes to a subject, in units of its
+// reach: closer in, the near end of a long body balloons.
+const frameStandoff = 1.0
+
+// Frame finds the point to look at and how far from it, along back, a
+// camera must stand for every ball to land within halfWide and halfTall:
+// the tangents of the angles from the middle of the view to the edges of
+// the part of it to fill. right, up and back are the camera's unit axes,
+// with right level. The point stays on the subject's own midline (its X),
+// so that a view turning about it turns about the subject.
+func Frame(balls []Ball, right, up, back Vec3, halfWide, halfTall float32) (centre Vec3, distance float32) {
+	if len(balls) == 0 {
+		return Vec3{}, 0
+	}
+	centre, reach := middle(balls)
+	// How far to the side a ball shows, per unit of its radius: it bulges
+	// past its widest slice as seen from the eye.
+	bulgeX := float32(math.Hypot(1, float64(halfWide)))
+	bulgeY := float32(math.Hypot(1, float64(halfTall)))
+	for range 24 {
+		distance = reach * frameStandoff
+		for _, b := range balls {
+			p := sub(b.At, centre)
+			near := dotV(p, back)
+			distance = max(distance,
+				near+(absF(dotV(p, right))+b.Radius*bulgeX)/halfWide,
+				near+(absF(dotV(p, up))+b.Radius*bulgeY)/halfTall)
+		}
+		// Nearer things look larger, so the middle of the box is not the
+		// middle of the picture: slide toward that.
+		if absF(right.Z) > 0.1 {
+			centre.Z += offCentre(balls, centre, right, back, distance) / right.Z * 0.5
+		}
+		if absF(up.Y) > 0.1 {
+			centre.Y += offCentre(balls, centre, up, back, distance) / up.Y * 0.5
+		}
+	}
+	return centre, distance
+}
+
+// offCentre is how far along axis the balls look to be from the middle of
+// a view of centre from that distance.
+func offCentre(balls []Ball, centre, axis, back Vec3, distance float32) float32 {
+	inf := float32(math.Inf(1))
+	lo, hi := inf, -inf
+	for _, b := range balls {
+		p := sub(b.At, centre)
+		depth := max(distance-dotV(p, back), 0.05*distance)
+		at := dotV(p, axis)
+		lo, hi = min(lo, (at-b.Radius)/depth), max(hi, (at+b.Radius)/depth)
+	}
+	return (lo + hi) / 2 * distance
+}
+
+func absF(x float32) float32 { return max(x, -x) }

@@ -11,6 +11,7 @@ import (
 	"graphics.gd/classdb/MeshInstance3D"
 	"graphics.gd/classdb/Node3D"
 	"graphics.gd/classdb/StandardMaterial3D"
+	"graphics.gd/classdb/Viewport"
 	"graphics.gd/variant/Angle"
 	"graphics.gd/variant/Color"
 	"graphics.gd/variant/Euler"
@@ -56,6 +57,8 @@ type ribcageVis struct {
 	savedFocalPos   Vector3.XYZ
 	savedFocalRot   Euler.Radians
 	savedLensRot    Euler.Radians
+	savedLensPos    Vector3.XYZ
+	savedCamPos     Vector3.XYZ
 	savedProjection Camera3D.ProjectionType
 
 	// Per-frame scratch buffers reused by ribcageRebuildMesh and
@@ -169,8 +172,11 @@ func (ce *CritterEditor) buildRibcageVis(rig CameraRig) {
 		rv.savedFocalPos = rig.focalNode().Position()
 		rv.savedFocalRot = rig.focalNode().Rotation()
 		rv.savedLensRot = rig.lensNode().Rotation()
+		rv.savedLensPos = rig.lensNode().Position()
 		rv.savedProjection = rig.viewportCamera().Projection()
+		rv.savedCamPos = rig.viewportCamera().AsNode3D().Position()
 		ce.ribcage = rv
+		ce.ribcageFitCamera()
 		ce.ribcageSnapCamera()
 	} else {
 		ce.ribcage = rv
@@ -203,12 +209,32 @@ func (ce *CritterEditor) ribcageExit() {
 		ce.rig.focalNode().SetPosition(rv.savedFocalPos)
 		ce.rig.focalNode().SetRotation(rv.savedFocalRot)
 		ce.rig.lensNode().SetRotation(rv.savedLensRot)
+		ce.rig.lensNode().SetPosition(rv.savedLensPos)
+		ce.rig.viewportCamera().AsNode3D().SetPosition(rv.savedCamPos)
 		ce.rig.viewportCamera().SetProjection(rv.savedProjection)
 	}
 	if rv.container != Node3D.Nil {
 		rv.container.AsNode().QueueFree()
 	}
 	ce.ribcage = nil
+}
+
+// ribcageFitCamera zooms the side view to the whole spine with room for the
+// handles past its ends. From there the zoom is the user's.
+func (ce *CritterEditor) ribcageFitCamera() {
+	const room = 0.95
+	size := Viewport.Get(ce.AsNode()).GetVisibleRect().Size
+	if size.X <= 0 || size.Y <= 0 {
+		return
+	}
+	var long, tall float32 // from the body's origin, where the view is centred
+	for _, b := range ce.body.critter.Balls() {
+		long = max(long, b.At.Z+b.Radius, b.Radius-b.At.Z)
+		tall = max(tall, b.At.Y+b.Radius, b.Radius-b.At.Y)
+	}
+	// The view is as many units tall as the camera is far (ribcageSnapCamera).
+	zoom := 2 * max(Float.X(long+room)*size.Y/size.X, Float.X(tall+room/2))
+	ce.rig.viewportCamera().AsNode3D().SetPosition(Vector3.New(0, zoom/cameraDefaultZoom, zoom))
 }
 
 // ribcageSnapCamera keeps the world camera pinned to a clean side
@@ -235,6 +261,7 @@ func (ce *CritterEditor) ribcageSnapCamera() {
 		Z: 0,
 	})
 	ce.rig.lensNode().SetRotation(Euler.Radians{})
+	ce.rig.lensNode().SetPosition(Vector3.Zero)
 	// Force orthographic projection in this view — perspective
 	// foreshortening makes bones closer to the camera look bigger
 	// than equally-radiused bones at the far end, which is a lie
