@@ -162,8 +162,9 @@ func TestSweptRootNarrows(t *testing.T) {
 func TestSweptJawBladesMirror(t *testing.T) {
 	tips := func(curl float32) (a, b Vec3) {
 		m := BuildSweptMesh(PartShape{Curl: curl}, ProfileBeak, 6, 6)
-		half := len(m.Verts) / 2
-		return m.Verts[half-1], m.Verts[len(m.Verts)-1]
+		// A blade's tip follows its skirt ring and its 6 rings of 6.
+		const tip = (6 + 1) * 6
+		return m.Verts[tip], m.Verts[len(m.Verts)/2+tip]
 	}
 	a, b := tips(0)
 	if math.Abs(float64(a.Y+b.Y)) > 1e-5 || math.Abs(float64(a.Z-b.Z)) > 1e-5 {

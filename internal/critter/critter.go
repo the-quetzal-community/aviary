@@ -861,6 +861,9 @@ func sub(a, b Vec3) Vec3 { return Vec3{X: a.X - b.X, Y: a.Y - b.Y, Z: a.Z - b.Z}
 //	          so a part can land anywhere on the cap rather than
 //	          only at the centre tip.
 //
+// The cap is domed: a part at radial distance off sits on the dome over
+// that point and faces the way the dome does.
+//
 // Inside the body band, outward is the radial surface normal and
 // along is the head-ward spine tangent. In the cap band, outward
 // becomes ±tangent (pointing out of the tip) and along becomes
@@ -876,22 +879,12 @@ func (c *Critter) AnchorPoint(t, theta, off float32) (pos, outward, along Vec3) 
 		Z: n.Z*cs + b.Z*sn,
 	}
 	if t < CapSnap {
-		// Tail cap: tip points away from the head; `off` is the
-		// radial distance on the cap disc.
-		return Vec3{
-			X: s.pos.X + radial.X*off,
-			Y: s.pos.Y + radial.Y*off,
-			Z: s.pos.Z + radial.Z*off,
-		}, Vec3{X: -s.tan.X, Y: -s.tan.Y, Z: -s.tan.Z}, radial
+		// Tail cap: tip points away from the head.
+		return capAnchor(s, Vec3{X: -s.tan.X, Y: -s.tan.Y, Z: -s.tan.Z}, radial, off)
 	}
 	if t > 1-CapSnap {
-		// Head cap: tip points away from the tail; `off` is the
-		// radial distance on the cap disc.
-		return Vec3{
-			X: s.pos.X + radial.X*off,
-			Y: s.pos.Y + radial.Y*off,
-			Z: s.pos.Z + radial.Z*off,
-		}, s.tan, radial
+		// Head cap: tip points away from the tail.
+		return capAnchor(s, s.tan, radial, off)
 	}
 	r := s.radius + off
 	return Vec3{
@@ -899,6 +892,22 @@ func (c *Critter) AnchorPoint(t, theta, off float32) (pos, outward, along Vec3) 
 		Y: s.pos.Y + radial.Y*r,
 		Z: s.pos.Z + radial.Z*r,
 	}, radial, s.tan
+}
+
+// capAnchor is AnchorPoint on a domed end: `off` is the radial distance
+// from the axis, and the part sits on the dome above that point, facing
+// the way the dome does there.
+func capAnchor(s sample, out, dir Vec3, off float32) (pos, outward, along Vec3) {
+	rise, radial, axial := capPoint(s.radius, off)
+	return Vec3{
+		X: s.pos.X + dir.X*off + out.X*rise,
+		Y: s.pos.Y + dir.Y*off + out.Y*rise,
+		Z: s.pos.Z + dir.Z*off + out.Z*rise,
+	}, Vec3{
+		X: dir.X*radial + out.X*axial,
+		Y: dir.Y*radial + out.Y*axial,
+		Z: dir.Z*radial + out.Z*axial,
+	}, dir
 }
 
 // CapSnap is the width of the snap zone at each end of the spine
@@ -964,12 +973,21 @@ func (c *Critter) ClosestAnchor(p Vec3) (t, theta, off float32) {
 	dn := dotV(dp, n)
 	db := dotV(dp, b)
 	theta = float32(math.Atan2(float64(db), float64(dn)))
+	// AnchorPoint reads the whole snap band as the cap, so a hit on the
+	// side of the body inside it belongs to the cap's rim.
+	if t < CapSnap {
+		t = 0
+	} else if t > 1-CapSnap {
+		t = 1
+	}
 	if t == 0 || t == 1 {
 		// On a cap: the meaningful offset is the radial distance
 		// from the spine endpoint within the cap's perpendicular
 		// plane. Body hits keep off=0 since the body-band branch
 		// of AnchorPoint already adds s.radius itself.
-		off = float32(math.Sqrt(float64(dn*dn + db*db)))
+		// A point off the surface can lie past the rim; nothing hangs in
+		// the air beyond it.
+		off = min(float32(math.Sqrt(float64(dn*dn+db*db))), s.radius)
 	}
 	return t, theta, off
 }

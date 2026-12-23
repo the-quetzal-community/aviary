@@ -344,10 +344,14 @@ var Profiles = []SweptProfile{
 	ProfileSnout, ProfileBeak, ProfileBill, ProfileJaws, ProfilePincers,
 }
 
+// sweptBaseRings is how many rings round off a part's buried base.
+const sweptBaseRings = 3
+
 // BuildSweptMesh builds the part: for each blade of the fan, `rings`
 // cross-sections of `segmentsAround` vertices each along the arc,
-// closed by a single tip vertex. The base is left open and sunk a
-// little below the origin so it stays buried in a curved body surface.
+// closed by a single tip vertex. The base is sunk a little below the
+// origin so it stays buried in a curved body surface, and rounded off, so
+// that where the body is slimmer than the part it reads as a joint.
 func BuildSweptMesh(s PartShape, p SweptProfile, rings, segmentsAround int) Mesh {
 	if rings < 2 {
 		rings = 2
@@ -357,10 +361,10 @@ func BuildSweptMesh(s PartShape, p SweptProfile, rings, segmentsAround int) Mesh
 	}
 	length, curl, girth := s.DimsFor(p)
 	blades := p.blades()
-	perBlade := (rings+1)*segmentsAround + 1
+	perBlade := (rings+1+sweptBaseRings)*segmentsAround + 2
 	verts := make([]Vec3, 0, blades*perBlade)
 	normals := make([]Vec3, 0, cap(verts))
-	indices := make([]int32, 0, blades*(rings*segmentsAround*6+segmentsAround*3))
+	indices := make([]int32, 0, blades*((rings+sweptBaseRings)*segmentsAround*6+segmentsAround*6))
 	for blade := 0; blade < blades; blade++ {
 		angle := p.bladeAngle(blade)
 		bladeCurl := p.bladeCurl(blade, curl)
@@ -409,6 +413,29 @@ func BuildSweptMesh(s PartShape, p SweptProfile, rings, segmentsAround int) Mesh
 		for j := 0; j < segmentsAround; j++ {
 			jn := int32((j + 1) % segmentsAround)
 			indices = append(indices, last+int32(j), tip, last+jn)
+		}
+
+		// The rounded base, stepping back and in from the skirt ring.
+		skirt := girth * p.width(0)
+		prev := first
+		for k := 1; k <= sweptBaseRings; k++ {
+			a := math.Pi / 2 * float64(k) / float64(sweptBaseRings+1)
+			in, back := float32(math.Cos(a)), float32(math.Sin(a))
+			next := int32(len(verts))
+			ring(Vec3{Z: -skirt * (0.5 + 0.8*back)}, Vec3{Y: 1}, skirt*in)
+			for j := int(next); j < len(verts); j++ {
+				n := normals[j]
+				normals[j] = normalise(add(Vec3{X: n.X * in, Y: n.Y * in, Z: n.Z * in}, lean(Vec3{Z: -back}, angle)))
+			}
+			appendRingQuads(&indices, next, prev, segmentsAround)
+			prev = next
+		}
+		base := int32(len(verts))
+		verts = append(verts, lean(Vec3{Z: -skirt * 1.3}, angle))
+		normals = append(normals, lean(Vec3{Z: -1}, angle))
+		for j := 0; j < segmentsAround; j++ {
+			jn := int32((j + 1) % segmentsAround)
+			indices = append(indices, base, prev+int32(j), prev+jn)
 		}
 	}
 	return Mesh{Verts: verts, Normals: normals, Indices: indices}

@@ -37,7 +37,54 @@ type sample struct {
 	radius float32
 }
 
-// sampleSpineAt evaluates the Catmull-Rom spine + linear radius
+// monotone interpolates radii between control idx and idx+1 with a
+// cubic that passes through every control and never leaves the range
+// between two neighbours (Fritsch–Carlson slopes), so the body swells
+// and narrows smoothly instead of creasing at each bone, and never
+// bulges past a radius the player set.
+func monotone(radii []float32, idx int, local float32) float32 {
+	n := len(radii)
+	step := func(i int) float32 { return radii[i+1] - radii[i] }
+	slope := func(i int) float32 {
+		switch i {
+		case 0:
+			return step(0)
+		case n - 1:
+			return step(n - 2)
+		}
+		a, b := step(i-1), step(i)
+		if a*b <= 0 {
+			return 0
+		}
+		return 2 * a * b / (a + b)
+	}
+	a, b := radii[idx], radii[idx+1]
+	ma, mb := slope(idx), slope(idx+1)
+	t, t2 := local, local*local
+	t3 := t2 * t
+	return a*(2*t3-3*t2+1) + ma*(t3-2*t2+t) + b*(3*t2-2*t3) + mb*(t3-t2)
+}
+
+// capHeight is how far the rounded end of the body stands out past its
+// last bone, as a share of the radius there.
+const capHeight = float32(0.75)
+
+// capPoint evaluates the rounded end of the body at radial distance off
+// from its axis: how far it stands out along the axis, and the surface
+// normal's radial and axial parts.
+func capPoint(radius, off float32) (rise, radial, axial float32) {
+	if radius < 1e-6 {
+		return 0, 0, 1
+	}
+	k := clampf(off/radius, 0, 1)
+	up := float32(math.Sqrt(float64(1 - k*k)))
+	// Gradient of the ellipsoid (off/r)² + (rise/(h·r))² = 1.
+	x, y := k*capHeight, up
+	l := float32(math.Hypot(float64(x), float64(y)))
+	return up * capHeight * radius, x / l, y / l
+}
+
+// sampleSpineAt evaluates the Catmull-Rom spine + smooth radius
 // interpolation at parameter t ∈ [0,1] running from tail tip (0)
 // to head tip (1). Reflects the current slider state via
 // ComputeShape.
@@ -68,7 +115,7 @@ func (c *Critter) sampleSpineAt(t float32) sample {
 	p2 := controls[idx+1]
 	pos := catmullRom(p0, p1, p2, p3, local)
 	tan := normalise(catmullRomTangent(p0, p1, p2, p3, local))
-	r := radii[idx] + (radii[idx+1]-radii[idx])*local
+	r := monotone(radii, idx, local)
 	return sample{pos: pos, tan: tan, radius: r}
 }
 
@@ -77,8 +124,7 @@ func (c *Critter) sampleSpineAt(t float32) sample {
 // the control points; at each sample a ring of segmentsAround
 // vertices is laid out perpendicular to the local tangent.
 // Adjacent rings are stitched with quads (two triangles); the
-// first and last rings are closed with a triangle fan to a single
-// cap vertex.
+// first and last rings are closed with a dome (see capPoint).
 //
 // CCW winding from outside (so Godot's default backface culling
 // keeps the surface visible) and a smooth-shaded surface when the
@@ -151,6 +197,16 @@ func (c *Critter) BuildMesh(samplesAlong, segmentsAround int) Mesh {
 	}
 	for i, s := range samples {
 		n, b := normals[i], binormals[i]
+		// How fast the body widens along the spine: where it does, its
+		// surface leans back, and the light should see that.
+		var widen float32
+		if i > 0 && i < samplesAlong-1 {
+			prev, next := samples[i-1], samples[i+1]
+			run := sub(next.pos, prev.pos)
+			if l := float32(math.Sqrt(float64(dotV(run, run)))); l > 1e-5 {
+				widen = clampf((next.radius-prev.radius)/l, -2, 2)
+			}
+		}
 		for j := 0; j < segmentsAround; j++ {
 			a := 2 * math.Pi * float64(j) / float64(segmentsAround)
 			cs := float32(math.Cos(a))
@@ -167,70 +223,72 @@ func (c *Critter) BuildMesh(samplesAlong, segmentsAround int) Mesh {
 				Y: s.pos.Y + radial.Y*s.radius,
 				Z: s.pos.Z + radial.Z*s.radius,
 			})
-			vertNormals = append(vertNormals, radial)
+			vertNormals = append(vertNormals, normalise(Vec3{
+				X: radial.X - s.tan.X*widen,
+				Y: radial.Y - s.tan.Y*widen,
+				Z: radial.Z - s.tan.Z*widen,
+			}))
 			pushBoneWeights(ringBones[i], ringWeights[i])
 		}
 	}
 
-	// Cap vertices at the tail and head — a single vert at each
-	// endpoint, fanning into the first/last ring respectively. The
-	// cap-centre normal points along ±tangent (out of the snout / out
-	// of the tail tip), so when smooth shading interpolates from
-	// "ring vert with radial normal" → "cap vert with tangent
-	// normal", you get a softly rounded dome instead of a hard
-	// flat-shaded disc.
-	tailCap := int32(len(verts))
-	verts = append(verts, samples[0].pos)
-	vertNormals = append(vertNormals, Vec3{
-		X: -samples[0].tan.X, Y: -samples[0].tan.Y, Z: -samples[0].tan.Z,
-	})
-	// Tail cap rides bone 0 fully — t = 0 lands exactly there.
-	pushBoneWeights([2]int32{0, 0}, [2]float32{1, 0})
-	headCap := int32(len(verts))
-	headSample := samples[len(samples)-1]
-	verts = append(verts, headSample.pos)
-	vertNormals = append(vertNormals, headSample.tan)
-	// Head cap rides the last bone fully — t = 1 lands exactly
-	// there. Falls back to bone 0 when there's only one control
-	// point so the weighting still sums to 1.
-	lastBone := int32(boneCount - 1)
-	if lastBone < 0 {
-		lastBone = 0
-	}
-	pushBoneWeights([2]int32{lastBone, 0}, [2]float32{1, 0})
-
 	indices := make([]int32, 0, samplesAlong*segmentsAround*6+segmentsAround*6)
 	// Body quads, CCW from outside.
 	for i := 0; i < samplesAlong-1; i++ {
-		base0 := int32(i * segmentsAround)
-		base1 := int32((i + 1) * segmentsAround)
+		appendRingQuads(&indices, int32(i*segmentsAround), int32((i+1)*segmentsAround), segmentsAround)
+	}
+
+	// Domed ends, ridden fully by the bone they sit on. The rings step
+	// from the body's own end ring toward the pole, so the dome welds to
+	// the tube and shares its normals there.
+	domeRings := max(segmentsAround/4, 2)
+	dome := func(at int, facing float32, bone int32) {
+		s, n, b := samples[at], normals[at], binormals[at]
+		out := Vec3{X: s.tan.X * facing, Y: s.tan.Y * facing, Z: s.tan.Z * facing}
+		put := func(off, a float64) {
+			rise, radial, axial := capPoint(s.radius, float32(off)*s.radius)
+			cs, sn := float32(math.Cos(a)), float32(math.Sin(a))
+			dir := Vec3{X: n.X*cs + b.X*sn, Y: n.Y*cs + b.Y*sn, Z: n.Z*cs + b.Z*sn}
+			r := float32(off) * s.radius
+			verts = append(verts, Vec3{
+				X: s.pos.X + dir.X*r + out.X*rise,
+				Y: s.pos.Y + dir.Y*r + out.Y*rise,
+				Z: s.pos.Z + dir.Z*r + out.Z*rise,
+			})
+			vertNormals = append(vertNormals, Vec3{
+				X: dir.X*radial + out.X*axial,
+				Y: dir.Y*radial + out.Y*axial,
+				Z: dir.Z*radial + out.Z*axial,
+			})
+			pushBoneWeights([2]int32{bone, 0}, [2]float32{1, 0})
+		}
+		prev := int32(at * segmentsAround)
+		for k := 1; k < domeRings; k++ {
+			ring := int32(len(verts))
+			for j := 0; j < segmentsAround; j++ {
+				put(math.Cos(math.Pi/2*float64(k)/float64(domeRings)), 2*math.Pi*float64(j)/float64(segmentsAround))
+			}
+			// Quads are wound for rings running tail to head.
+			if facing > 0 {
+				appendRingQuads(&indices, prev, ring, segmentsAround)
+			} else {
+				appendRingQuads(&indices, ring, prev, segmentsAround)
+			}
+			prev = ring
+		}
+		pole := int32(len(verts))
+		put(0, 0)
 		for j := 0; j < segmentsAround; j++ {
 			jn := int32((j + 1) % segmentsAround)
-			a := base0 + int32(j)
-			b := base0 + jn
-			cc := base1 + int32(j)
-			d := base1 + jn
-			indices = append(indices, a, cc, d, a, d, b)
+			if facing > 0 {
+				indices = append(indices, pole, prev+jn, prev+int32(j))
+			} else {
+				indices = append(indices, pole, prev+int32(j), prev+jn)
+			}
 		}
 	}
-	// Tail cap: fan from tailCap into ring 0. Godot's front-face
-	// convention is clockwise from outside; for a fan sitting in a
-	// plane perpendicular to the tube, that means we walk the ring
-	// in the same rotational sense the body quads use. Earlier
-	// drafts had this fan wound the other way, which left the cap
-	// backface-culled — a visible hole at the tail tip.
-	for j := 0; j < segmentsAround; j++ {
-		jn := int32((j + 1) % segmentsAround)
-		indices = append(indices, tailCap, int32(j), jn)
-	}
-	// Head cap: fan from headCap into the last ring. Wound the
-	// opposite way around the ring because the head face points
-	// the other direction; same logic as the tail.
-	last := int32((samplesAlong - 1) * segmentsAround)
-	for j := 0; j < segmentsAround; j++ {
-		jn := int32((j + 1) % segmentsAround)
-		indices = append(indices, headCap, last+jn, last+int32(j))
-	}
+	dome(0, -1, 0)
+	dome(samplesAlong-1, 1, int32(max(boneCount-1, 0)))
 
 	return Mesh{
 		Verts:   verts,

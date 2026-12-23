@@ -52,13 +52,14 @@ func TestBuildMesh_HasExpectedTopology(t *testing.T) {
 	c := New()
 	const along, around = 8, 6
 	m := c.BuildMesh(along, around)
-	// Ring verts + 2 caps.
-	wantVerts := along*around + 2
+	// Body rings, then per end one dome ring (around/4, at least 2,
+	// counting the body's own end ring) and a pole.
+	wantVerts := along*around + 2*(around+1)
 	if len(m.Verts) != wantVerts {
 		t.Errorf("Verts = %d, want %d", len(m.Verts), wantVerts)
 	}
-	// (along-1) ring quads ⇒ 2 tris each, + 2 cap fans ⇒ around tris each.
-	wantIndices := ((along-1)*around*2 + around*2) * 3
+	// (along-1+2) rows of quads ⇒ 2 tris each, + 2 pole fans.
+	wantIndices := ((along+1)*around*2 + around*2) * 3
 	if len(m.Indices) != wantIndices {
 		t.Errorf("Indices = %d, want %d", len(m.Indices), wantIndices)
 	}
@@ -77,19 +78,60 @@ func TestBuildMesh_AllIndicesInRange(t *testing.T) {
 }
 
 func TestBuildMesh_CapsConnectToRings(t *testing.T) {
-	// Sanity: caps are the last 2 verts; tail cap should be near the
-	// first control, head cap near the last.
+	// Sanity: each end's pole stands one cap height out from its last
+	// control, along the spine.
 	c := New()
 	const along, around = 12, 8
 	m := c.BuildMesh(along, around)
-	controls, _ := c.ComputeShape()
-	tail := m.Verts[along*around]
-	head := m.Verts[along*around+1]
-	if !approxVec(tail, controls[0], 1e-4) {
-		t.Errorf("tail cap = %v, want %v", tail, controls[0])
+	controls, radii := c.ComputeShape()
+	tail := m.Verts[along*around+around]
+	head := m.Verts[len(m.Verts)-1]
+	n := len(controls)
+	if d := length(sub(tail, controls[0])); !approx(d, capHeight*radii[0], 1e-4) {
+		t.Errorf("tail pole stands %v out, want %v", d, capHeight*radii[0])
 	}
-	if !approxVec(head, controls[len(controls)-1], 1e-4) {
-		t.Errorf("head cap = %v, want %v", head, controls[len(controls)-1])
+	if d := length(sub(head, controls[n-1])); !approx(d, capHeight*radii[n-1], 1e-4) {
+		t.Errorf("head pole stands %v out, want %v", d, capHeight*radii[n-1])
+	}
+}
+
+func length(v Vec3) float32 { return float32(math.Sqrt(float64(dotV(v, v)))) }
+
+// Parts sit on the surface that is drawn: every dome vertex must map to
+// an anchor that leads back to it, facing the way the mesh faces there.
+func TestCapAnchorsSitOnTheDome(t *testing.T) {
+	c := New()
+	const along, around = 24, 12
+	m := c.BuildMesh(along, around)
+	for i := along * around; i < len(m.Verts); i++ {
+		at, theta, off := c.ClosestAnchor(m.Verts[i])
+		if at != 0 && at != 1 {
+			t.Fatalf("dome vert %d anchored at t=%v, not on a cap", i, at)
+		}
+		pos, outward, _ := c.AnchorPoint(at, theta, off)
+		if d := length(sub(pos, m.Verts[i])); d > 0.004 {
+			t.Errorf("dome vert %d comes back %v away", i, d)
+		}
+		if dot := dotV(outward, m.Normals[i]); dot < 0.98 {
+			t.Errorf("dome vert %d: anchor faces %v, mesh %v", i, outward, m.Normals[i])
+		}
+	}
+}
+
+// The body passes through every radius the player set and never swells
+// past the two it lies between.
+func TestRadiusStaysBetweenBones(t *testing.T) {
+	radii := []float32{0.08, 0.3, 0.4, 0.25, 0.3, 0.3, 1.5, 0.02}
+	for i := 0; i < len(radii)-1; i++ {
+		lo, hi := min(radii[i], radii[i+1]), max(radii[i], radii[i+1])
+		if r := monotone(radii, i, 0); !approx(r, radii[i], 1e-6) {
+			t.Errorf("bone %d: radius %v, want %v", i, r, radii[i])
+		}
+		for k := 0; k <= 20; k++ {
+			if r := monotone(radii, i, float32(k)/20); r < lo-1e-5 || r > hi+1e-5 {
+				t.Errorf("between %d and %d: radius %v outside [%v, %v]", i, i+1, r, lo, hi)
+			}
+		}
 	}
 }
 
@@ -255,21 +297,26 @@ func TestClosestAnchor_Roundtrip(t *testing.T) {
 func TestAnchorPoint_CapAcceptsLateralOffset(t *testing.T) {
 	c := New()
 	// At the head cap with a non-zero radial offset, the anchor
-	// should land away from the spine endpoint in the perpendicular
-	// plane, and outward should still be the spine tangent (= snout
-	// direction) so a beak placed off-centre still points forward.
+	// should land that far from the axis, up on the dome, facing mostly
+	// forward but leaning the way the dome does.
 	const theta = float32(1.1)
 	const off = float32(0.15)
 	pos, outward, _ := c.AnchorPoint(1, theta, off)
 	s := c.sampleSpineAt(1)
-	dx, dy, dz := pos.X-s.pos.X, pos.Y-s.pos.Y, pos.Z-s.pos.Z
-	dist := float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
-	if !approx(dist, off, 1e-4) {
-		t.Errorf("cap pos offset = %v, want %v", dist, off)
+	from := sub(pos, s.pos)
+	rise := dotV(from, s.tan)
+	if want := capHeight * float32(math.Sqrt(float64(s.radius*s.radius-off*off))); !approx(rise, want, 1e-4) {
+		t.Errorf("cap anchor stands %v out, want %v", rise, want)
 	}
-	// outward should equal the spine tangent (not the radial).
-	if !approxVec(outward, s.tan, 1e-4) {
-		t.Errorf("cap outward = %v, want tangent %v", outward, s.tan)
+	if dist := float32(math.Sqrt(float64(dotV(from, from) - rise*rise))); !approx(dist, off, 1e-4) {
+		t.Errorf("cap anchor is %v from the axis, want %v", dist, off)
+	}
+	if lean := dotV(outward, s.tan); lean < 0.7 || lean > 0.99 {
+		t.Errorf("cap outward %v leans %v along the snout", outward, lean)
+	}
+	// Dead centre still points straight ahead.
+	if _, outward, _ := c.AnchorPoint(1, theta, 0); !approxVec(outward, s.tan, 1e-4) {
+		t.Errorf("cap centre faces %v, want %v", outward, s.tan)
 	}
 }
 
