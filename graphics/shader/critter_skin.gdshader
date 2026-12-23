@@ -22,10 +22,16 @@ uniform float gloss : hint_range(0.0, 1.0) = 0.0;
 uniform float scales : hint_range(0.0, 1.0) = 0.0;
 uniform float wrinkles : hint_range(0.0, 1.0) = 0.0;
 uniform float pores : hint_range(0.0, 1.0) = 0.0;
-uniform float grain = 32.0;
+uniform float grain = 34.0;
 // Rest units per body unit: a part's mesh is built smaller than it is
 // worn, and its scales should match the body's.
 uniform float rest_scale = 1.0;
+// How much finer than the body's flank this piece of skin is grained.
+uniform float fineness = 1.0;
+// The two ends of the body in rest space, head and tail, with their
+// radius in w: skin is finer toward them. Radius 0 leaves the grain even.
+uniform vec4 head_end = vec4(0.0);
+uniform vec4 tail_end = vec4(0.0);
 
 // Set per graphics tier (GraphicsQuality.critterRelief): 0 draws the
 // relief as shading in the colour only, 1 also bends the light over it, 2
@@ -39,13 +45,39 @@ global uniform float critter_relief;
 varying vec3 rest;
 varying float limb;
 varying float under;
+// Where the relief is sampled: rest space, stretched where the grain is
+// finer, and how many times finer it is there.
+varying vec3 grained;
+varying float finer;
 varying flat float worn; // how much larger than its rest units it is drawn
+
+// Swells rest space around one end of the body, so that features cut at an
+// even grain come out smaller there and grow back over a few radii. The
+// swelling is a smooth pull away from the end: nothing tears or shears.
+vec3 swell(vec3 p, vec4 end, float amount, inout float finer_here) {
+	if (end.w <= 0.0) {
+		return vec3(0.0);
+	}
+	vec3 away = p - end.xyz;
+	float r = max(length(away), 1e-4);
+	float reach = end.w * 2.0;
+	float fade = exp(-r / reach);
+	finer_here += amount * mix(fade, (1.0 - fade) * reach / r, 0.67);
+	return away / r * amount * reach * (1.0 - fade);
+}
 
 void vertex() {
 	rest = vec3(UV.x, UV.y, UV2.x);
 	limb = UV2.y;
 	under = -NORMAL.y;
 	worn = length(MODEL_MATRIX[0].xyz) / rest_scale;
+	vec3 p = rest * rest_scale;
+	// Slow drifts in size from one patch of skin to the next.
+	vec3 drift = 0.065 * sin(p * 4.3 + vec3(0.7, 2.1, 4.0)) + 0.02 * sin(p.zxy * 9.7 + vec3(1.3, 5.2, 3.1));
+	// A limb is slimmer than the body and its skin is finer to match.
+	finer = fineness * mix(1.0, 1.7, limb);
+	grained = (p + drift) * finer;
+	grained += swell(p, head_end, 1.6 * (1.0 - limb), finer) + swell(p, tail_end, 0.8 * (1.0 - limb), finer);
 }
 
 vec3 hash3(vec3 p) {
@@ -76,7 +108,8 @@ const mat3 TILT = mat3(vec3(0.62753, 0.73402, -0.25966), vec3(-0.31876, 0.54648,
 
 // The two nearest feature points of a gently jittered grid: how deep
 // inside its cell p is (0 on the crease between two), the direction in
-// which that grows, and a random value for the cell.
+// which that grows, and a random value for the cell. Some points reach
+// further than others, so large scales sit among small ones.
 float plates(vec3 p, out vec3 slope, out float id) {
 	// Usually the nearest points are in the 2x2x2 block p leans into; to
 	// be certain takes the whole 3x3x3 around it.
@@ -94,7 +127,7 @@ float plates(vec3 p, out vec3 slope, out float id) {
 		vec3 g = vec3(float(n % side), float((n / side) % side), float(n / (side * side)));
 		vec3 h = hash3(i + g);
 		vec3 r = f - (g + 0.5 + (h - 0.5) * 0.65);
-		float d = dot(r, r);
+		float d = length(r) - h.z * h.z * 0.34;
 		if (d < d1) {
 			d2 = d1;
 			r2 = r1;
@@ -106,9 +139,7 @@ float plates(vec3 p, out vec3 slope, out float id) {
 			r2 = r;
 		}
 	}
-	d1 = sqrt(d1);
-	d2 = sqrt(d2);
-	slope = r2 / max(d2, 1e-4) - r1 / max(d1, 1e-4);
+	slope = r2 / max(length(r2), 1e-4) - r1 / max(length(r1), 1e-4);
 	return d2 - d1;
 }
 
@@ -194,7 +225,7 @@ void fragment() {
 	// rest space; cavity darkens what the relief hides from the sky.
 	// Each layer fades out as its features approach a pixel, so distant
 	// critters neither shimmer nor pay for it.
-	vec3 q = rest * rest_scale * grain;
+	vec3 q = grained * grain;
 	float texel = max(length(dFdx(q)), length(dFdy(q)));
 	vec3 slope = vec3(0.0);
 	float cavity = 1.0;
@@ -206,25 +237,25 @@ void fragment() {
 		float id;
 		float d = plates(TILT * (q * stretch), s, id);
 		s = s * TILT; // back by the transpose
-		float t = clamp(d / 0.5, 0.0, 1.0);
+		float t = clamp(d / 0.4, 0.0, 1.0);
 		float depth = scales * near;
-		// A soft pad: level in the crease and on top, steep between, and
+		// A soft pad: level in the crease and on top, steep at the rim, and
 		// lifted at its trailing end so that each laps over the next.
-		slope += s * stretch * t * (1.0 - t) * 2.6 * depth;
-		slope -= mix(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), limb) * smoothstep(0.1, 0.6, t) * 0.3 * depth;
-		cavity *= 1.0 - (1.0 - smoothstep(0.0, 0.3, d)) * 0.5 * depth;
-		colour *= 1.0 + (id - 0.5) * 0.22 * depth;
+		slope += s * stretch * t * (1.0 - t) * 1.9 * depth;
+		slope -= mix(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), limb) * smoothstep(0.1, 0.6, t) * 0.2 * depth;
+		cavity *= 1.0 - (1.0 - smoothstep(0.0, 0.3, d)) * 0.3 * depth;
+		colour *= 1.0 + (id - 0.5) * 0.12 * depth;
 		rough = mix(rough, rough * mix(1.0, 0.72, t), depth);
 	}
 	if (wrinkles > 0.0) {
 		float fold = 1.0 - smoothstep(0.5, 1.6, texel);
 		if (fold > 0.0) {
 			// Folds gather across the way the body or limb runs.
-			vec3 across = mix(vec3(0.16, 0.16, 0.42), vec3(0.16, 0.42, 0.16), limb);
+			vec3 across = mix(vec3(0.09, 0.09, 0.24), vec3(0.09, 0.24, 0.09), limb);
 			vec4 deep = creases(q * across, 0.2);
 			vec4 fine = creases(q * across * 2.3 + 11.0, 0.16);
 			float depth = wrinkles * fold;
-			slope += (deep.yzw * across * 1.1 + fine.yzw * across * 2.3 * 0.22) * depth;
+			slope += (deep.yzw * across * 1.4 + fine.yzw * across * 2.3 * 0.22) * depth;
 			cavity *= 1.0 - ((1.0 - deep.x) * 0.45 + (1.0 - fine.x) * 0.22) * depth;
 		}
 	}
@@ -253,8 +284,8 @@ void fragment() {
 		vec3 rx = cross(dpdy, NORMAL);
 		vec3 ry = cross(NORMAL, dpdx);
 		float det = dot(dpdx, rx);
-		float hx = dot(slope, dFdx(q)) / grain * worn;
-		float hy = dot(slope, dFdy(q)) / grain * worn;
+		float hx = dot(slope, dFdx(q)) / (grain * finer) * worn;
+		float hy = dot(slope, dFdy(q)) / (grain * finer) * worn;
 		vec3 bend = sign(det) * (hx * rx + hy * ry);
 		// Easing off toward the outline, where a bent normal would face
 		// away from the eye and catch the light in sparks.

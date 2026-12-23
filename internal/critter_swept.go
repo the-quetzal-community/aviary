@@ -39,33 +39,49 @@ type sweptKind struct {
 	tab        string
 	profile    critter.SweptProfile
 	bodyColour bool
+	// skin is how a bodyColour part wears the body's relief.
+	skin partSkin
 }
+
+// partSkin says how much of the body's scales and wrinkles a part takes
+// and how many times finer they are on it. Every part but the thin ones
+// takes them all.
+type partSkin struct {
+	scales, wrinkles, fineness float64
+}
+
+var (
+	skinFace  = partSkin{scales: 1, wrinkles: 1, fineness: 1.9}      // as fine as the face it sits on
+	skinLimb  = partSkin{scales: 1, wrinkles: 1, fineness: 1.4}      // tails and clubs
+	skinBlade = partSkin{scales: 0.5, wrinkles: 0.5, fineness: 1.6}  // flippers and flukes
+	skinEar   = partSkin{scales: 0.2, wrinkles: 0.05, fineness: 1.9} // all but bare
+)
 
 // sweptKinds is every parametric part, in tile order. The design strings
 // are wire format: never rename one.
 var sweptKinds = []sweptKind{
-	{"procedural://critter/snout", "muzzles", critter.ProfileSnout, true},
-	{"procedural://critter/beak", "muzzles", critter.ProfileBeak, false},
-	{"procedural://critter/bill", "muzzles", critter.ProfileBill, false},
-	{"procedural://critter/jaws", "muzzles", critter.ProfileJaws, true},
-	{"procedural://critter/pincers", "muzzles", critter.ProfilePincers, false},
+	{"procedural://critter/snout", "muzzles", critter.ProfileSnout, true, skinFace},
+	{"procedural://critter/beak", "muzzles", critter.ProfileBeak, false, partSkin{}},
+	{"procedural://critter/bill", "muzzles", critter.ProfileBill, false, partSkin{}},
+	{"procedural://critter/jaws", "muzzles", critter.ProfileJaws, true, skinFace},
+	{"procedural://critter/pincers", "muzzles", critter.ProfilePincers, false, partSkin{}},
 
-	{"procedural://critter/ear", "sensory", critter.ProfileEar, true},
-	{"procedural://critter/antenna", "sensory", critter.ProfileAntenna, false},
-	{"procedural://critter/whiskers", "sensory", critter.ProfileWhiskers, false},
+	{"procedural://critter/ear", "sensory", critter.ProfileEar, true, skinEar},
+	{"procedural://critter/antenna", "sensory", critter.ProfileAntenna, false, partSkin{}},
+	{"procedural://critter/whiskers", "sensory", critter.ProfileWhiskers, false, partSkin{}},
 
-	{BuiltinHornDesign, "antlers", critter.ProfileHorn, false},
-	{BuiltinTailDesign, "antlers", critter.ProfileTail, true},
-	{"procedural://critter/club", "antlers", critter.ProfileClub, true},
-	{"procedural://critter/plate", "antlers", critter.ProfilePlate, false},
-	{"procedural://critter/crest", "antlers", critter.ProfileCrest, false},
+	{BuiltinHornDesign, "antlers", critter.ProfileHorn, false, partSkin{}},
+	{BuiltinTailDesign, "antlers", critter.ProfileTail, true, skinLimb},
+	{"procedural://critter/club", "antlers", critter.ProfileClub, true, skinLimb},
+	{"procedural://critter/plate", "antlers", critter.ProfilePlate, false, partSkin{}},
+	{"procedural://critter/crest", "antlers", critter.ProfileCrest, false, partSkin{}},
 
-	{BuiltinFinDesign, "gliders", critter.ProfileFin, false},
-	{BuiltinWingDesign, "gliders", critter.ProfileWing, false},
-	{"procedural://critter/feather", "gliders", critter.ProfileFeather, false},
-	{"procedural://critter/plume", "gliders", critter.ProfilePlume, false},
-	{"procedural://critter/flipper", "gliders", critter.ProfileFlipper, true},
-	{"procedural://critter/fluke", "gliders", critter.ProfileFluke, true},
+	{BuiltinFinDesign, "gliders", critter.ProfileFin, false, partSkin{}},
+	{BuiltinWingDesign, "gliders", critter.ProfileWing, false, partSkin{}},
+	{"procedural://critter/feather", "gliders", critter.ProfileFeather, false, partSkin{}},
+	{"procedural://critter/plume", "gliders", critter.ProfilePlume, false, partSkin{}},
+	{"procedural://critter/flipper", "gliders", critter.ProfileFlipper, true, skinBlade},
+	{"procedural://critter/fluke", "gliders", critter.ProfileFluke, true, skinBlade},
 }
 
 func sweptKindFor(design string) (sweptKind, bool) {
@@ -118,6 +134,7 @@ type sweptPart struct {
 	// bodyColour makes the part wear the skin's first colour, not the
 	// second.
 	bodyColour bool
+	skin       partSkin
 
 	// Mouths move on their own now and then, on the same twitch / chew
 	// / yawn schedule as an imported muzzle's jaw (jawState): a hinged
@@ -142,6 +159,7 @@ func newSweptPart(kind sweptKind) *sweptPart {
 	profile := kind.profile
 	p := &sweptPart{
 		bodyColour: kind.bodyColour,
+		skin:       kind.skin,
 		node:       Node3D.New(),
 		mesh:       ArrayMesh.New(),
 		box:        BoxShape3D.New(),
@@ -153,6 +171,9 @@ func newSweptPart(kind sweptKind) *sweptPart {
 	// partScale); their skin's grain is measured on the critter.
 	p.material.SetShaderParameter("rest_scale", 2.0)
 	p.material.SetShaderParameter("gloss", 0.45)
+	if kind.bodyColour {
+		p.material.SetShaderParameter("fineness", kind.skin.fineness)
+	}
 	p.paint(Color.RGBA{R: 1, G: 1, B: 1, A: 1})
 	mi := MeshInstance3D.New()
 	mi.SetMesh(p.mesh.AsMesh())
@@ -254,7 +275,7 @@ func (p *sweptPart) paint(colour Color.RGBA) {
 // and fins stay smooth.
 func (p *sweptPart) SetSkinRelief(c *critter.Critter) {
 	if p.bodyColour {
-		setSkinRelief(p.material, c)
+		setSkinRelief(p.material, c, p.skin.scales, p.skin.wrinkles)
 	}
 }
 

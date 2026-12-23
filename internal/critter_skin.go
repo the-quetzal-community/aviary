@@ -13,6 +13,7 @@ import (
 	"graphics.gd/classdb/Texture2D"
 	"graphics.gd/variant/Color"
 	"graphics.gd/variant/Vector2"
+	"graphics.gd/variant/Vector4"
 
 	"the.quetzal.community/aviary/internal/critter"
 )
@@ -78,11 +79,13 @@ type skinFollower interface {
 }
 
 // setSkinRelief gives a skin material the critter's sculpted relief.
-func setSkinRelief(mat ShaderMaterial.Instance, c *critter.Critter) {
-	mat.SetShaderParameter("scales", float64(c.Weight("skin/scales")))
-	mat.SetShaderParameter("wrinkles", float64(c.Weight("skin/wrinkle")))
+// scales and wrinkles are how much of each it takes: all on the body, less
+// on a part too thin to carry them.
+func setSkinRelief(mat ShaderMaterial.Instance, c *critter.Critter, scales, wrinkles float64) {
+	mat.SetShaderParameter("scales", scales*float64(c.Weight("skin/scales")))
+	mat.SetShaderParameter("wrinkles", wrinkles*float64(c.Weight("skin/wrinkle")))
 	mat.SetShaderParameter("pores", float64(c.Weight("skin/pores")))
-	mat.SetShaderParameter("grain", 32*math.Exp2(-1.5*float64(c.Weight("skin/grain"))))
+	mat.SetShaderParameter("grain", 34*math.Exp2(-1.5*float64(c.Weight("skin/grain"))))
 	mat.SetShaderParameter("gloss", float64(c.Weight("skin/gloss")))
 }
 
@@ -158,7 +161,12 @@ func (b *CritterBody) applySkin() {
 	b.skinMaterial.SetShaderParameter("pattern", int(math.Round(float64(c.Weight("skin/pattern")))))
 	b.skinMaterial.SetShaderParameter("pattern_scale", 5*math.Exp2(2*float64(c.Weight("skin/scale"))))
 	b.skinMaterial.SetShaderParameter("belly", float64(c.Weight("skin/belly")))
-	setSkinRelief(b.skinMaterial, c)
+	setSkinRelief(b.skinMaterial, c, 1, 1)
+	if bones := c.BonesView(); len(bones) > 0 {
+		// The skin is finer toward the two ends of the body.
+		b.skinMaterial.SetShaderParameter("tail_end", skinEnd(bones[0]))
+		b.skinMaterial.SetShaderParameter("head_end", skinEnd(bones[len(bones)-1]))
+	}
 	for id, follower := range b.skinFollowers {
 		if _, ok := id.Instance(); !ok {
 			delete(b.skinFollowers, id)
@@ -166,6 +174,12 @@ func (b *CritterBody) applySkin() {
 		}
 		followSkin(follower, c)
 	}
+}
+
+// skinEnd is one end of the body as the skin shader takes it: where it is
+// and, in W, how thick.
+func skinEnd(b critter.Bone) Vector4.XYZW {
+	return Vector4.New(b.Pos.X, b.Pos.Y, b.Pos.Z, b.Radius)
 }
 
 // AttachProcedural attaches a code-built part at anchor, giving it the
@@ -265,7 +279,7 @@ func skinTabIcon(c *critter.Critter, tab string, host Node.Instance) Texture2D.I
 	case "editing/scales":
 		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/scales", 0)), tabIconWidth, tabIconHeight)
 	case "editing/wrinkle":
-		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/wrinkle", 0)), tabIconWidth, tabIconHeight)
+		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/wrinkle", -0.6)), tabIconWidth, tabIconHeight)
 	case "editing/pores":
 		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/pores", 0)), tabIconWidth, tabIconHeight)
 	case "editing/grain":
