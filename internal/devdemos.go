@@ -1,12 +1,20 @@
 package internal
 
 import (
+	"fmt"
+	"time"
+
 	"graphics.gd/classdb/Material"
 	"graphics.gd/classdb/MeshInstance3D"
 	"graphics.gd/classdb/Node"
 	"graphics.gd/classdb/Node3D"
+	"graphics.gd/classdb/RenderingServer"
+	"graphics.gd/classdb/Viewport"
+	"graphics.gd/variant/Angle"
+	"graphics.gd/variant/Euler"
 	"graphics.gd/variant/Float"
 	"graphics.gd/variant/Object"
+	"graphics.gd/variant/Transform3D"
 	"graphics.gd/variant/Vector3"
 
 	"the.quetzal.community/aviary/internal/critter"
@@ -23,11 +31,12 @@ import (
 // commitSculpt, Undo/Redo) and assert on what the world did with them — the
 // in-engine counterpart of internal/nettest's record-level mutation gate.
 var devDemos = map[string]func() []devStep{
-	"boot":    demoBoot,
-	"editors": demoEditors,
-	"scenery": demoScenery,
-	"terrain": demoTerrain,
-	"critter": demoCritter,
+	"boot":     demoBoot,
+	"editors":  demoEditors,
+	"scenery":  demoScenery,
+	"terrain":  demoTerrain,
+	"critter":  demoCritter,
+	"portrait": demoPortrait,
 }
 
 // devDemoDesign is the library model the scenery scenario places: a plain Kenney
@@ -520,4 +529,107 @@ func hasTintOverride(node Node.Instance) bool {
 		}
 	}
 	return false
+}
+
+// demoPortrait poses one plain test critter — the default body with eyes, legs
+// and a few neutral parts, nothing shipped to players — turns the camera round
+// it, and measures what drawing it costs at every graphics tier. It is how a
+// change to the critter's look is compared before and after.
+func demoPortrait() []devStep {
+	aim := func(w *Client, yaw, pitch Angle.Radians, at Vector3.XYZ, distance Float.X) {
+		w.FocalPoint.AsNode3D().SetGlobalPosition(at)
+		w.FocalPoint.AsNode3D().SetRotation(Euler.Radians{Y: yaw})
+		w.FocalPoint.Lens.AsNode3D().SetRotation(Euler.Radians{X: pitch})
+		w.FocalPoint.Lens.Camera.AsNode3D().SetTransform(Transform3D.Identity)
+		w.FocalPoint.Lens.Camera.AsNode3D().SetPosition(Vector3.New(0, 0, distance))
+	}
+	whole := func(s *devShot, w *Client) { aim(w, 0.75, -0.16, Vector3.New(0, 0.45, 0.1), 3.4) }
+	skin := func(values map[string]float64) devStep {
+		return do(func(s *devShot, w *Client) {
+			for tab, value := range values {
+				w.CritterEditor.SliderHandle(ModeMaterial, tab, value, true)
+			}
+		})
+	}
+	steps := []devStep{
+		do(func(s *devShot, w *Client) {
+			w.StartEditing(Editing.Critter)
+			whole(s, w)
+		}),
+		waitFrames(30),
+		snap("plain"),
+		skin(map[string]float64{
+			"editing/hue": 0.09, "editing/sat": 0.55, "editing/shade": 0.35,
+			"editing/hue2": 0.5, "editing/sat2": 0.55, "editing/shade2": 0.1,
+			"editing/pattern": 3, "editing/belly": 0.3, "editing/gloss": 0.35,
+		}),
+		do(func(s *devShot, w *Client) {
+			ce := w.CritterEditor
+			for _, z := range []Float.X{0.55, -0.6} {
+				ce.emitLegGrow("leg/grow_at", Vector3.New(0.22, 0, z))
+			}
+			for _, x := range []Float.X{0.17, -0.17} {
+				ce.place(ce.body.ClosestAnchor(Vector3.New(x, 0.52, 1.32)), BuiltinEyesDesign)
+				ce.place(ce.body.ClosestAnchor(Vector3.New(x, 0.75, 1.05)), "procedural://critter/ear")
+			}
+			ce.place(ce.body.ClosestAnchor(Vector3.New(0, 0, -1.6)), BuiltinTailDesign)
+		}),
+		until("test critter built", func(w *Client) bool {
+			b := w.CritterEditor.body
+			return b.critter.LegCount() == 2 && len(b.partAnchors) == 5
+		}),
+		waitFrames(30),
+		snap("whole"),
+		do(func(s *devShot, w *Client) { aim(w, 0.55, -0.1, Vector3.New(0, 0.72, 1.2), 1.15) }),
+		waitFrames(30),
+		snap("close"),
+		do(func(s *devShot, w *Client) { aim(w, 1.45, -0.12, Vector3.New(0, 0.45, 0), 1.6) }),
+		waitFrames(30),
+		snap("flank"),
+		do(func(s *devShot, w *Client) {
+			const rounds = 50
+			start := time.Now()
+			for range rounds {
+				w.CritterEditor.body.flushRebuild()
+			}
+			s.logf("body rebuild %.2f ms", time.Since(start).Seconds()*1000/rounds)
+		}),
+	}
+	// Frame cost, tier by tier, through the same calls the settings slider
+	// makes. The GPU time is the viewport's own timer, so a capped or hidden
+	// display does not hide it. Close up, where the skin fills the screen.
+	for q := QualityToaster; q <= QualityHighest; q++ {
+		var gpu, cpu Float.X
+		var n int
+		steps = append(steps,
+			do(func(s *devShot, w *Client) {
+				q.Apply(w.AsNode())
+				q.ApplyEnvironmentQuality(w.Environment)
+				w.applyCloudQuality(q)
+				w.applyWaterQuality(q)
+				w.applyShadowQuality(q)
+				aim(w, 0.55, -0.1, Vector3.New(0, 0.72, 1.2), 1.15)
+				if !s.headless {
+					RenderingServer.ViewportSetMeasureRenderTime(Viewport.Get(w.AsNode()).GetViewportRid(), true)
+				}
+			}),
+			waitFrames(60),
+			func(s *devShot, w *Client) bool {
+				if s.headless {
+					return true
+				}
+				vp := Viewport.Get(w.AsNode()).GetViewportRid()
+				gpu += RenderingServer.ViewportGetMeasuredRenderTimeGpu(vp)
+				cpu += RenderingServer.ViewportGetMeasuredRenderTimeCpu(vp)
+				n++
+				if n < 120 {
+					return false
+				}
+				s.logf("tier %d frame: gpu %.2f ms, cpu %.2f ms", int(q), float64(gpu)/float64(n), float64(cpu)/float64(n))
+				return true
+			},
+			snap(fmt.Sprintf("tier%d", int(q))),
+		)
+	}
+	return steps
 }
