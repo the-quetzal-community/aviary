@@ -107,6 +107,7 @@ func skinIconSubject(c *critter.Critter, weights map[string]float32) Node3D.Inst
 	// A SphereMesh's UVs stand in for the body's rest coordinates: the
 	// pattern is drawn across the unwrapped ball.
 	body.skinMaterial.SetShaderParameter("pattern_scale", 7*math.Exp2(2*float64(sample.Weight("skin/scale"))))
+	body.skinMaterial.SetShaderParameter("grain", 9*math.Exp2(-1.5*float64(sample.Weight("skin/grain"))))
 	ball := SphereMesh.New()
 	mi := MeshInstance3D.New()
 	mi.SetMesh(ball.AsMesh())

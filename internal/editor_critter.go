@@ -1226,7 +1226,7 @@ func (ce *CritterEditor) placingLegKind() critter.LegKind {
 
 // uploadLegGhostMesh skins the ghost ArrayMesh from a Leg's rest pose.
 func (ce *CritterEditor) uploadLegGhostMesh(leg critter.Leg) {
-	UploadCritterMesh(ce.legGhostArrayMesh, ce.body.critter.BuildLegMesh(leg, 6, 8, true))
+	UploadCritterMesh(ce.legGhostArrayMesh, ce.body.critter.BuildLegMesh(leg, critterLegRings, critterLegAround, true))
 }
 
 // emitLegSculpt is the outbound counterpart to applyLegSculptBrush:

@@ -223,6 +223,16 @@ type PartAnchor struct {
 	Shape critter.PartShape
 }
 
+// How finely the skin is built. Fine enough that the outline reads as
+// round when the critter fills the screen; the legs are rebuilt on the
+// CPU every frame they step, so they stay leaner.
+const (
+	critterBodyRings  = 48
+	critterBodyAround = 32
+	critterLegRings   = 7
+	critterLegAround  = 16
+)
+
 // AttachCritterBody creates a fresh ArrayMesh, runs an initial mesh
 // build from the critter's default state, sets the mesh on mi, adds
 // a child StaticBody3D with a ConcavePolygonShape3D so the body is
@@ -861,9 +871,7 @@ func (b *CritterBody) flushRebuild() {
 	if b.arrayMesh == ArrayMesh.Nil {
 		return
 	}
-	const samplesAlong = 24
-	const segmentsAround = 12
-	m := b.critter.BuildMesh(samplesAlong, segmentsAround)
+	m := b.critter.BuildMesh(critterBodyRings, critterBodyAround)
 	if cap(b.vertexBuf) < len(m.Verts) {
 		b.vertexBuf = make([]Vector3.XYZ, len(m.Verts))
 	} else {
@@ -896,7 +904,7 @@ func (b *CritterBody) flushRebuild() {
 	arrays[Mesh.ArrayIndex] = b.indices
 	// The mesh is built in its rest pose, so its own vertices are the
 	// rest coordinates the skin pattern is sampled at.
-	skinCoords(m.Verts, &b.uvBuf, &b.uv2Buf)
+	skinCoords(m.Verts, &b.uvBuf, &b.uv2Buf, false)
 	arrays[Mesh.ArrayTexUv] = b.uvBuf
 	arrays[Mesh.ArrayTexUv2] = b.uv2Buf
 	// Skinning arrays: present iff BuildMesh emitted them (it does
@@ -922,22 +930,22 @@ func (b *CritterBody) flushRebuild() {
 	b.rebuildLegs()
 }
 
-// refreshCollision re-uploads the concave picking shape from the
-// current mesh buffers. Split out of flushRebuild so live drags can
+// refreshCollision re-uploads the concave picking shape for the
+// current body. Split out of flushRebuild so live drags can
 // defer it (see liveDeform) and refresh once on release.
 func (b *CritterBody) refreshCollision() {
 	b.collisionStale = false
-	if b.concaveShape == ConcavePolygonShape3D.Nil || len(b.indices)%3 != 0 {
+	if b.concaveShape == ConcavePolygonShape3D.Nil {
 		return
 	}
-	need := len(b.indices)
-	if cap(b.faceBuf) < need {
-		b.faceBuf = make([]Vector3.XYZ, need)
-	} else {
-		b.faceBuf = b.faceBuf[:need]
-	}
-	for i, idx := range b.indices {
-		b.faceBuf[i] = b.vertexBuf[idx]
+	// Coarser than the skin that is drawn: it only has to be hit by a
+	// pointer, and uploading its faces is the dearest part of a rebuild.
+	// Where the hit lands on the skin comes from ClosestAnchor.
+	m := b.critter.BuildMesh(24, 12)
+	b.faceBuf = b.faceBuf[:0]
+	for _, i := range m.Indices {
+		v := m.Verts[i]
+		b.faceBuf = append(b.faceBuf, Vector3.XYZ{X: Float.X(v.X), Y: Float.X(v.Y), Z: Float.X(v.Z)})
 	}
 	b.concaveShape.SetData(b.faceBuf)
 }
@@ -1299,11 +1307,9 @@ func (b *CritterBody) rebuildLegs() {
 		mi.AsGeometryInstance3D().SetMaterialOverride(b.legMaterialOverride)
 	}
 	// Skin each leg's mesh.
-	const ringsPerSegment = 6
-	const segmentsAround = 8
 	for i, leg := range legs {
-		m := b.critter.BuildLegMesh(leg, ringsPerSegment, segmentsAround, !b.legOneSided)
-		UploadCritterMesh(b.legArrayMeshes[i], m)
+		m := b.critter.BuildLegMesh(leg, critterLegRings, critterLegAround, !b.legOneSided)
+		uploadCritterMesh(b.legArrayMeshes[i], m, true)
 		b.setSkinSurface(b.legArrayMeshes[i])
 	}
 }
@@ -1314,6 +1320,12 @@ func (b *CritterBody) rebuildLegs() {
 // leg renders, and the leg-placement ghost preview so they all
 // follow the same upload format.
 func UploadCritterMesh(am ArrayMesh.Instance, m critter.Mesh) {
+	uploadCritterMesh(am, m, false)
+}
+
+// uploadCritterMesh is UploadCritterMesh for a limb or not: the skin's
+// relief runs down a limb and along everything else.
+func uploadCritterMesh(am ArrayMesh.Instance, m critter.Mesh, limb bool) {
 	verts := make([]Vector3.XYZ, len(m.Verts))
 	for j, v := range m.Verts {
 		verts[j] = Vector3.XYZ{X: Float.X(v.X), Y: Float.X(v.Y), Z: Float.X(v.Z)}
@@ -1323,7 +1335,7 @@ func UploadCritterMesh(am ArrayMesh.Instance, m critter.Mesh) {
 		normals[j] = Vector3.XYZ{X: Float.X(n.X), Y: Float.X(n.Y), Z: Float.X(n.Z)}
 	}
 	var uv, uv2 []Vector2.XY
-	skinCoords(m.Verts, &uv, &uv2)
+	skinCoords(m.Verts, &uv, &uv2, limb)
 	am.ClearSurfaces()
 	var arrays [Mesh.ArrayMax]any
 	arrays[Mesh.ArrayVertex] = verts

@@ -8,7 +8,7 @@ import (
 	"graphics.gd/classdb/CollisionShape3D"
 	"graphics.gd/classdb/MeshInstance3D"
 	"graphics.gd/classdb/Node3D"
-	"graphics.gd/classdb/StandardMaterial3D"
+	"graphics.gd/classdb/ShaderMaterial"
 	"graphics.gd/classdb/StaticBody3D"
 	"graphics.gd/variant/Angle"
 	"graphics.gd/variant/Color"
@@ -109,9 +109,10 @@ type sweptPart struct {
 	mesh     ArrayMesh.Instance
 	box      BoxShape3D.Instance
 	collider CollisionShape3D.Instance
-	material StandardMaterial3D.Instance
+	material ShaderMaterial.Instance
 	profile  critter.SweptProfile
 	shape    critter.PartShape
+	colour   Color.RGBA // what the material shows now
 	tint     Color.RGBA
 	tinted   bool
 	// bodyColour makes the part wear the skin's first colour, not the
@@ -145,10 +146,14 @@ func newSweptPart(kind sweptKind) *sweptPart {
 		mesh:       ArrayMesh.New(),
 		box:        BoxShape3D.New(),
 		collider:   CollisionShape3D.New(),
-		material:   StandardMaterial3D.New(),
+		material:   newSkinMaterial(),
 		profile:    profile,
 	}
-	p.material.AsBaseMaterial3D().SetRoughness(0.6)
+	// Parts are built at half the size they are worn (CritterBody's
+	// partScale); their skin's grain is measured on the critter.
+	p.material.SetShaderParameter("rest_scale", 2.0)
+	p.material.SetShaderParameter("gloss", 0.45)
+	p.paint(Color.RGBA{R: 1, G: 1, B: 1, A: 1})
 	mi := MeshInstance3D.New()
 	mi.SetMesh(p.mesh.AsMesh())
 	// The node holds the material, not the surface: every reshape clears
@@ -204,9 +209,9 @@ func (p *sweptPart) SetShape(shape critter.PartShape) {
 // box follows the shape only (resize), not the passing motion.
 func (p *sweptPart) build(resize bool) {
 	// A fan spends its triangles across its blades.
-	rings, around := 12, 10
+	rings, around := 24, 20
 	if p.profile.Fan > 1 {
-		rings, around = 8, 8
+		rings, around = 14, 12
 	}
 	profile := p.profile
 	if profile.Jaw {
@@ -235,7 +240,22 @@ func (p *sweptPart) SetSkinColours(primary, secondary Color.RGBA) {
 	if p.tinted {
 		secondary = p.tint
 	}
-	p.material.AsBaseMaterial3D().SetAlbedoColor(secondary)
+	p.paint(secondary)
+}
+
+// paint colours the part.
+func (p *sweptPart) paint(colour Color.RGBA) {
+	p.colour = colour
+	p.material.SetShaderParameter("primary", colour)
+}
+
+// SetSkinRelief implements reliefFollower: a part that reads as more of
+// the body — a tail, an ear, a snout — has the body's skin. Horns, beaks
+// and fins stay smooth.
+func (p *sweptPart) SetSkinRelief(c *critter.Critter) {
+	if p.bodyColour {
+		setSkinRelief(p.material, c)
+	}
 }
 
 // SetTint implements tintable: the part's own colour, overriding the
@@ -243,6 +263,6 @@ func (p *sweptPart) SetSkinColours(primary, secondary Color.RGBA) {
 func (p *sweptPart) SetTint(colour Color.RGBA, on bool) {
 	p.tint, p.tinted = Color.RGBA{R: colour.R, G: colour.G, B: colour.B, A: 1}, on
 	if on {
-		p.material.AsBaseMaterial3D().SetAlbedoColor(p.tint)
+		p.paint(p.tint)
 	}
 }

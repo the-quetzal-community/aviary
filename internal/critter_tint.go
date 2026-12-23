@@ -41,7 +41,7 @@ func (b *CritterBody) applyPartTint(id Node3D.ID, tint Color.RGBA) {
 		part.SetTint(tint, on)
 		if b.critter != nil {
 			// Re-derive the skin-following look the tint just released.
-			b.skinFollowers[id].SetSkinColours(skinColours(b.critter))
+			followSkin(b.skinFollowers[id], b.critter)
 		}
 		return
 	}

@@ -47,6 +47,12 @@ var skinSliders = []skinSlider{
 	{"editing/shade2", "skin/shade2", -0.6, 0.4, 0.01},
 	{"editing/belly", "skin/belly", 0, 1, 0.01},
 	{"editing/gloss", "skin/gloss", 0, 1, 0.01},
+	// Relief: how deep each kind of surface detail is cut, and the size
+	// they all share. Smooth until the player raises one.
+	{"editing/scales", "skin/scales", 0, 1, 0.01},
+	{"editing/wrinkle", "skin/wrinkle", 0, 1, 0.01},
+	{"editing/pores", "skin/pores", 0, 1, 0.01},
+	{"editing/grain", "skin/grain", -1, 1, 0.02},
 }
 
 func skinSliderForTab(tab string) (skinSlider, bool) {
@@ -69,6 +75,29 @@ func isSkinWeight(name string) bool {
 // (eyelids match the main colour, horns take the second).
 type skinFollower interface {
 	SetSkinColours(primary, secondary Color.RGBA)
+}
+
+// setSkinRelief gives a skin material the critter's sculpted relief.
+func setSkinRelief(mat ShaderMaterial.Instance, c *critter.Critter) {
+	mat.SetShaderParameter("scales", float64(c.Weight("skin/scales")))
+	mat.SetShaderParameter("wrinkles", float64(c.Weight("skin/wrinkle")))
+	mat.SetShaderParameter("pores", float64(c.Weight("skin/pores")))
+	mat.SetShaderParameter("grain", 32*math.Exp2(-1.5*float64(c.Weight("skin/grain"))))
+	mat.SetShaderParameter("gloss", float64(c.Weight("skin/gloss")))
+}
+
+// reliefFollower is a skinFollower that is made of the body's own skin
+// and shares its relief as well as its colour.
+type reliefFollower interface {
+	SetSkinRelief(c *critter.Critter)
+}
+
+// followSkin gives a part the critter's current skin.
+func followSkin(part skinFollower, c *critter.Critter) {
+	part.SetSkinColours(skinColours(c))
+	if relief, ok := part.(reliefFollower); ok {
+		relief.SetSkinRelief(c)
+	}
 }
 
 // shapedPart is a parametric part the player sculpts (see
@@ -129,13 +158,13 @@ func (b *CritterBody) applySkin() {
 	b.skinMaterial.SetShaderParameter("pattern", int(math.Round(float64(c.Weight("skin/pattern")))))
 	b.skinMaterial.SetShaderParameter("pattern_scale", 5*math.Exp2(2*float64(c.Weight("skin/scale"))))
 	b.skinMaterial.SetShaderParameter("belly", float64(c.Weight("skin/belly")))
-	b.skinMaterial.SetShaderParameter("gloss", float64(c.Weight("skin/gloss")))
+	setSkinRelief(b.skinMaterial, c)
 	for id, follower := range b.skinFollowers {
 		if _, ok := id.Instance(); !ok {
 			delete(b.skinFollowers, id)
 			continue
 		}
-		follower.SetSkinColours(primary, secondary)
+		followSkin(follower, c)
 	}
 }
 
@@ -160,7 +189,7 @@ func (b *CritterBody) AttachProcedural(anchor PartAnchor, part proceduralParter)
 		}
 		b.skinFollowers[node.ID()] = follower
 		if b.critter != nil {
-			follower.SetSkinColours(skinColours(b.critter))
+			followSkin(follower, b.critter)
 		}
 	}
 	if anchor.Tint.A > 0 {
@@ -170,8 +199,13 @@ func (b *CritterBody) AttachProcedural(anchor PartAnchor, part proceduralParter)
 }
 
 // skinCoords fills the UV/UV2 arrays the skin shader reads its pattern
-// position from: the vertex's REST position (x, y in UV; z in UV2.x).
-func skinCoords(rest []critter.Vec3, uv, uv2 *[]Vector2.XY) {
+// position from: the vertex's REST position (x, y in UV; z in UV2.x), and
+// whether it is on a limb (UV2.y).
+func skinCoords(rest []critter.Vec3, uv, uv2 *[]Vector2.XY, limb bool) {
+	var on float32
+	if limb {
+		on = 1
+	}
 	if cap(*uv) < len(rest) {
 		*uv = make([]Vector2.XY, len(rest))
 		*uv2 = make([]Vector2.XY, len(rest))
@@ -179,7 +213,7 @@ func skinCoords(rest []critter.Vec3, uv, uv2 *[]Vector2.XY) {
 	*uv, *uv2 = (*uv)[:len(rest)], (*uv2)[:len(rest)]
 	for i, v := range rest {
 		(*uv)[i] = Vector2.XY{X: v.X, Y: v.Y}
-		(*uv2)[i] = Vector2.XY{X: v.Z}
+		(*uv2)[i] = Vector2.XY{X: v.Z, Y: on}
 	}
 }
 
@@ -228,8 +262,26 @@ func skinTabIcon(c *critter.Critter, tab string, host Node.Instance) Texture2D.I
 		return renderIcon(host, skinIconSubject(c, map[string]float32{"skin/pattern": 0, "skin/belly": 0.6}), tabIconWidth, tabIconHeight)
 	case "editing/gloss":
 		return renderIcon(host, skinIconSubject(c, map[string]float32{"skin/pattern": 0, "skin/belly": 0, "skin/gloss": 1}), tabIconWidth, tabIconHeight)
+	case "editing/scales":
+		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/scales", 0)), tabIconWidth, tabIconHeight)
+	case "editing/wrinkle":
+		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/wrinkle", 0)), tabIconWidth, tabIconHeight)
+	case "editing/pores":
+		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/pores", 0)), tabIconWidth, tabIconHeight)
+	case "editing/grain":
+		return renderIcon(host, skinIconSubject(c, reliefOnly("skin/scales", 0.9)), tabIconWidth, tabIconHeight)
 	}
 	return Texture2D.Nil
+}
+
+// reliefOnly is plain skin with one kind of relief at full depth.
+func reliefOnly(weight string, grain float32) map[string]float32 {
+	w := map[string]float32{
+		"skin/pattern": 0, "skin/belly": 0,
+		"skin/scales": 0, "skin/wrinkle": 0, "skin/pores": 0, "skin/grain": grain,
+	}
+	w[weight] = 1
+	return w
 }
 
 // Tab icons share the canvas of the drawn ones in res://ui (128×100,

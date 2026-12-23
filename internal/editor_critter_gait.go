@@ -416,9 +416,9 @@ func (g *gaitState) uploadLegs() {
 			render := &g.legRenders[i][s]
 			if rest := computeGaitPose(leg, 0, 0, s == 1, 0); rest != render.restLeg || len(render.uvBuf) == 0 {
 				render.restLeg = rest
-				skinCoords(g.body.critter.BuildLegMesh(rest, 6, 8, false).Verts, &render.uvBuf, &render.uv2Buf)
+				skinCoords(g.body.critter.BuildLegMesh(rest, critterLegRings, critterLegAround, false).Verts, &render.uvBuf, &render.uv2Buf, true)
 			}
-			render.upload(g.body.critter.BuildLegMesh(posed, 6, 8, false))
+			render.upload(g.body.critter.BuildLegMesh(posed, critterLegRings, critterLegAround, false))
 			g.body.setSkinSurface(render.mesh)
 		}
 	}

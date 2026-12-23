@@ -194,6 +194,17 @@ var mutations = []mutation{
 		},
 	},
 	{
+		// Critter skin relief (scales, wrinkles, pores, their size) too.
+		name: "critter skin relief", kind: kindSculpt, persist: true,
+		send: func(s musical.UsersSpace3D, a musical.Author) error {
+			return s.Sculpt(musical.Sculpt{Author: a, Amount: 0.75, Editor: "critter", Slider: "skin/scales", Timing: 44, Commit: true})
+		},
+		is: func(e any, a musical.Author) bool {
+			v, ok := e.(musical.Sculpt)
+			return ok && v.Author == a && v.Editor == "critter" && v.Slider == "skin/scales" && v.Amount == 0.75 && v.Commit
+		},
+	},
+	{
 		name: "sculpt commit", kind: kindSculpt, persist: true,
 		send: func(s musical.UsersSpace3D, a musical.Author) error {
 			return s.Sculpt(musical.Sculpt{

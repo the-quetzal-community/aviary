@@ -127,6 +127,31 @@ func (q GraphicsQuality) shadowBias() (bias, normalBias float64) {
 	}
 }
 
+// critterRelief is how far a critter's sculpted skin (scales, wrinkles,
+// pores) bends the light, pushed into critter_skin.gdshader's global
+// uniform. Toaster keeps the relief as shading in the colour and skips the
+// per-pixel normals; Average bends the light but finds the scales with a
+// shorter search that clips a few of them.
+func (q GraphicsQuality) critterRelief() float64 {
+	switch q {
+	case QualityToaster:
+		return 0
+	case QualityAverage:
+		return 1
+	}
+	return 2
+}
+
+var critterReliefOnce sync.Once
+
+// ensureCritterRelief registers the critter skin's global uniform. It must
+// run before the skin shader first compiles.
+func ensureCritterRelief(q GraphicsQuality) {
+	critterReliefOnce.Do(func() {
+		RenderingServer.GlobalShaderParameterAdd("critter_relief", RenderingServer.GlobalVarTypeFloat, q.critterRelief())
+	})
+}
+
 // ssaoEnabled reports whether screen-space ambient occlusion should be on
 // at this tier. SSAO is moderately expensive (a full-resolution depth
 // pass), so we reserve it for the upper two "refined"/"sports car" tiers
@@ -318,6 +343,8 @@ func (q GraphicsQuality) Apply(anyNode Node.Instance) {
 	default: // QualityHighest
 		shadow = RenderingServer.ShadowQualitySoftHigh
 	}
+	ensureCritterRelief(q)
+	RenderingServer.GlobalShaderParameterSet("critter_relief", q.critterRelief())
 	RenderingServer.DirectionalSoftShadowFilterSetQuality(shadow)
 	RenderingServer.PositionalSoftShadowFilterSetQuality(shadow)
 	RenderingServer.DirectionalShadowAtlasSetSize(q.directionalShadowAtlasSize(), false)

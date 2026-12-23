@@ -232,8 +232,8 @@ func demoCritter() []devStep {
 			primary, secondary := skinColours(ce.body.critter)
 			tail := ce.animatedParts[swept(w, BuiltinTailDesign)[0]].(*sweptPart)
 			wing := ce.animatedParts[swept(w, BuiltinWingDesign)[0]].(*sweptPart)
-			s.check(tail.material.AsBaseMaterial3D().AlbedoColor() == primary, "tail does not wear the body colour")
-			s.check(wing.material.AsBaseMaterial3D().AlbedoColor() == secondary, "wing does not wear the second colour")
+			s.check(tail.colour == primary, "tail does not wear the body colour")
+			s.check(wing.colour == secondary, "wing does not wear the second colour")
 			_, ok := ce.mirrorTwin(swept(w, BuiltinWingDesign)[0])
 			s.check(ok, "wing has no mirror twin")
 		}),
@@ -282,6 +282,18 @@ func demoCritter() []devStep {
 		until("hue changed", func(w *Client) bool { return w.CritterEditor.body.critter.Weight("skin/hue") == 0.5 }),
 		do(func(s *devShot, w *Client) { s.check(w.Undo(), "nothing to undo (hue)") }),
 		until("undo restored the hue", func(w *Client) bool { return w.CritterEditor.body.critter.Weight("skin/hue") == float32(0.08) }),
+		// Relief is one more skin weight: it must land, reach the parts
+		// made of the body's skin, and undo.
+		do(func(s *devShot, w *Client) { w.CritterEditor.SliderHandle(ModeMaterial, "editing/scales", 0.75, true) }),
+		until("scales raised", func(w *Client) bool { return w.CritterEditor.body.critter.Weight("skin/scales") == 0.75 }),
+		do(func(s *devShot, w *Client) {
+			tail := w.CritterEditor.animatedParts[swept(w, BuiltinTailDesign)[0]].(*sweptPart)
+			wing := w.CritterEditor.animatedParts[swept(w, BuiltinWingDesign)[0]].(*sweptPart)
+			s.check(tail.material.GetShaderParameter("scales") == any(0.75), "tail does not share the body's scales: %v", tail.material.GetShaderParameter("scales"))
+			s.check(wing.material.GetShaderParameter("scales") != any(0.75), "wing grew scales")
+			s.check(w.Undo(), "nothing to undo (scales)")
+		}),
+		until("undo smoothed the skin", func(w *Client) bool { return w.CritterEditor.body.critter.Weight("skin/scales") == 0 }),
 		// A leg: grow, drag a joint, remove — then unwind all three.
 		do(func(s *devShot, w *Client) { w.CritterEditor.emitLegGrow("leg/grow_at", Vector3.New(0.3, 0, 0.4)) }),
 		until("leg grown", func(w *Client) bool { return w.CritterEditor.body.critter.LegCount() == 1 }),
@@ -537,13 +549,15 @@ func hasTintOverride(node Node.Instance) bool {
 // change to the critter's look is compared before and after.
 func demoPortrait() []devStep {
 	aim := func(w *Client, yaw, pitch Angle.Radians, at Vector3.XYZ, distance Float.X) {
-		w.FocalPoint.AsNode3D().SetGlobalPosition(at)
+		// The height goes on the lens: terrain collision owns the rig's.
+		w.FocalPoint.AsNode3D().SetPosition(Vector3.New(at.X, 0, at.Z))
+		w.FocalPoint.Lens.AsNode3D().SetPosition(Vector3.New(0, at.Y, 0))
 		w.FocalPoint.AsNode3D().SetRotation(Euler.Radians{Y: yaw})
 		w.FocalPoint.Lens.AsNode3D().SetRotation(Euler.Radians{X: pitch})
 		w.FocalPoint.Lens.Camera.AsNode3D().SetTransform(Transform3D.Identity)
 		w.FocalPoint.Lens.Camera.AsNode3D().SetPosition(Vector3.New(0, 0, distance))
 	}
-	whole := func(s *devShot, w *Client) { aim(w, 0.75, -0.16, Vector3.New(0, 0.45, 0.1), 3.4) }
+	whole := func(s *devShot, w *Client) { aim(w, 0.8, -0.16, Vector3.New(0, 0.4, 0.1), 3.6) }
 	skin := func(values map[string]float64) devStep {
 		return do(func(s *devShot, w *Client) {
 			for tab, value := range values {
@@ -562,6 +576,7 @@ func demoPortrait() []devStep {
 			"editing/hue": 0.09, "editing/sat": 0.55, "editing/shade": 0.35,
 			"editing/hue2": 0.5, "editing/sat2": 0.55, "editing/shade2": 0.1,
 			"editing/pattern": 3, "editing/belly": 0.3, "editing/gloss": 0.35,
+			"editing/scales": 0.8, "editing/wrinkle": 0.45, "editing/pores": 0.3,
 		}),
 		do(func(s *devShot, w *Client) {
 			ce := w.CritterEditor
@@ -580,10 +595,10 @@ func demoPortrait() []devStep {
 		}),
 		waitFrames(30),
 		snap("whole"),
-		do(func(s *devShot, w *Client) { aim(w, 0.55, -0.1, Vector3.New(0, 0.72, 1.2), 1.15) }),
+		do(func(s *devShot, w *Client) { aim(w, 0.7, -0.12, Vector3.New(0, 0.68, 1.2), 1.5) }),
 		waitFrames(30),
 		snap("close"),
-		do(func(s *devShot, w *Client) { aim(w, 1.45, -0.12, Vector3.New(0, 0.45, 0), 1.6) }),
+		do(func(s *devShot, w *Client) { aim(w, 1.3, -0.15, Vector3.New(0, 0.42, 0.1), 2.2) }),
 		waitFrames(30),
 		snap("flank"),
 		do(func(s *devShot, w *Client) {
@@ -593,6 +608,16 @@ func demoPortrait() []devStep {
 				w.CritterEditor.body.flushRebuild()
 			}
 			s.logf("body rebuild %.2f ms", time.Since(start).Seconds()*1000/rounds)
+			// Legs are rebuilt for every frame of a walk.
+			walk := &gaitState{body: &w.CritterEditor.body}
+			walk.setupLegs()
+			defer walk.teardownLegs()
+			start = time.Now()
+			for range rounds {
+				walk.update(true, 1, 1.0/60)
+				walk.uploadLegs()
+			}
+			s.logf("walk frame %.2f ms", time.Since(start).Seconds()*1000/rounds)
 		}),
 	}
 	// Frame cost, tier by tier, through the same calls the settings slider
@@ -608,7 +633,7 @@ func demoPortrait() []devStep {
 				w.applyCloudQuality(q)
 				w.applyWaterQuality(q)
 				w.applyShadowQuality(q)
-				aim(w, 0.55, -0.1, Vector3.New(0, 0.72, 1.2), 1.15)
+				aim(w, 0.7, -0.12, Vector3.New(0, 0.68, 1.2), 1.5)
 				if !s.headless {
 					RenderingServer.ViewportSetMeasureRenderTime(Viewport.Get(w.AsNode()).GetViewportRid(), true)
 				}

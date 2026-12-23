@@ -698,6 +698,7 @@ func (world *Client) Ready() {
 	// registration catches up. (terrain.gdshader is the only editor/early-compiled shader
 	// that reads these; grass is spawned later, after the grass globals register.)
 	clouds.EnsureShadowGlobals()
+	ensureCritterRelief(UserState.GraphicsQuality)
 	world.editors = map[string]Editor{
 		"terrain": world.TerrainEditor,
 		"scenery": world.SceneryEditor,
