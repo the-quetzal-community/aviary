@@ -609,6 +609,7 @@ func (ce *CritterEditor) ensureLoaded() {
 			// every leg foot floats 5 cm above the plate.
 			g.AsNode3D().SetPosition(Vector3.New(0, 0.05, 0))
 			ce.ground = g.ID()
+			dressPlinth(g.AsNode())
 		}
 
 		mi := MeshInstance3D.New()
@@ -622,6 +623,7 @@ func (ce *CritterEditor) ensureLoaded() {
 			return
 		}
 		ce.body = body
+		ce.lightStage()
 		ce.entityToPart = make(map[musical.Entity]Node3D.ID)
 		ce.partToEntity = make(map[Node3D.ID]musical.Entity)
 		ce.partURIs = make(map[Node3D.ID]string)
