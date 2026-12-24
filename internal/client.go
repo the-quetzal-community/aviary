@@ -769,10 +769,12 @@ func (world *Client) Ready() {
 	world.VehicleEditor.recorder = world
 	world.VehicleEditor.library = world
 	world.VehicleEditor.workbench = world
+	world.VehicleEditor.rig = world
 	world.FoliageEditor.recorder = world
 	world.FoliageEditor.library = world
 	world.FoliageEditor.workbench = world
 	world.FoliageEditor.lights = world
+	world.FoliageEditor.rig = world
 	world.MineralEditor.recorder = world
 	world.MineralEditor.library = world
 	world.MineralEditor.workbench = world
@@ -1264,9 +1266,9 @@ func (world *Client) finishLoading() {
 	if !world.xr {
 		if v, err := readSceneView(world.record); err == nil && world.suitsSceneView(v) {
 			world.applySceneView(v)
-		} else if world.Editing == Editing.Critter && world.CritterEditor != nil {
-			// The editor opened before its critter had been replayed.
-			world.CritterEditor.frame()
+		} else if editor, ok := world.framedEditor(world.Editing); ok {
+			// The editor opened before its subject had been replayed.
+			editor.frame()
 		}
 	}
 	Viewport.Get(world.AsNode()).SetDisable3d(false)

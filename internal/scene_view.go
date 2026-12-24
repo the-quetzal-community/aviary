@@ -33,15 +33,19 @@ type sceneView struct {
 	Camera     Vector3.XYZ   // Camera local position (Z = zoom distance)
 
 	// Added later; absent from (and ignored by) older files.
-	Editor string      `json:",omitempty"` // EditorID of the editor the view was left in
+	Editor string      `json:",omitempty"` // name of the framed editor the view was left in
 	Lens   Vector3.XYZ // Lens local position (Y = height of what is looked at)
 }
 
 // suitsSceneView reports whether a saved pose belongs in the open editor.
-// The critter editor frames its own subject, so a view left in some other
-// editor would only point past it, and one left there suits nothing else.
+// Some editors frame their own subject, so a view left in some other editor
+// would only point past it, and one left there suits nothing else.
 func (world *Client) suitsSceneView(v sceneView) bool {
-	return (world.Editing == Editing.Critter) == (v.Editor == world.CritterEditor.EditorID())
+	name := ""
+	if editor, ok := world.framedEditor(world.Editing); ok {
+		name = editor.Name()
+	}
+	return v.Editor == name
 }
 
 func sceneViewPath(work musical.WorkID) string {
@@ -94,8 +98,8 @@ func (world *Client) captureSceneView() sceneView {
 		Camera:     world.FocalPoint.Lens.Camera.AsNode3D().Position(),
 		Lens:       world.FocalPoint.Lens.AsNode3D().Position(),
 	}
-	if world.Editing == Editing.Critter && world.CritterEditor != nil {
-		v.Editor = world.CritterEditor.EditorID()
+	if editor, ok := world.framedEditor(world.Editing); ok {
+		v.Editor = editor.Name()
 	}
 	return v
 }
@@ -108,7 +112,7 @@ func (world *Client) applySceneView(v sceneView) {
 	world.FocalPoint.AsNode3D().SetRotation(v.FocalAngle)
 	world.FocalPoint.Lens.AsNode3D().SetRotation(v.LensAngle)
 	world.FocalPoint.Lens.Camera.AsNode3D().SetPosition(v.Camera)
-	if v.Editor != "" && world.Editing == Editing.Critter {
+	if v.Editor != "" {
 		world.FocalPoint.Lens.AsNode3D().SetPosition(v.Lens)
 	}
 }

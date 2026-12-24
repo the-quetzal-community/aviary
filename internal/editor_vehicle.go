@@ -34,6 +34,7 @@ type VehicleEditor struct {
 	recorder  Recorder
 	library   Library
 	workbench Workbench
+	rig       CameraRig
 
 	design_to_entity map[musical.Design][]Node3D.ID
 	entity_to_object map[musical.Entity]Node3D.ID
@@ -318,6 +319,30 @@ func (editor *VehicleEditor) PhysicsProcess(_ Float.X) {
 
 func (editor *VehicleEditor) EnableEditor() {
 	editor.workbench.SetGizmos(placementGizmos)
+	editor.frame()
+}
+
+// vehicleBench is how far from the middle of the plate the opening view
+// always shows, so an empty plate or a first small part still leaves room
+// in sight to build in.
+const vehicleBench = Float.X(1.2)
+
+// vehicleTilt looks down on the plate enough to see where on it a part goes.
+const vehicleTilt = Angle.Radians(0.3)
+
+// frame opens the view on the vehicle so far, and the room to build it in.
+func (editor *VehicleEditor) frame() {
+	if editor.rig == nil {
+		return
+	}
+	origin := editor.AsNode3D().GlobalPosition()
+	balls := boxBalls(Vector3.New(-vehicleBench, 0, -vehicleBench), Vector3.New(vehicleBench, vehicleBench, vehicleBench), origin)
+	for _, parts := range []Node3D.Instance{editor.Objects, editor.Spinner} {
+		if lo, hi, found := localVisualBounds(parts.AsNode(), parts.Transform()); found {
+			balls = append(balls, boxBalls(lo, hi, origin)...)
+		}
+	}
+	editor.rig.frameSubject(balls, vehicleTilt)
 }
 func (*VehicleEditor) ChangeEditor() {}
 

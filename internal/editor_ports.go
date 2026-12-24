@@ -14,6 +14,7 @@ import (
 	"graphics.gd/classdb/Texture2D"
 	"graphics.gd/classdb/TextureRect"
 	"graphics.gd/classdb/XRController3D"
+	"graphics.gd/variant/Angle"
 	"graphics.gd/variant/Float"
 	"graphics.gd/variant/Vector3"
 
@@ -193,8 +194,9 @@ type CameraRig interface {
 	applyCoverDefault()
 
 	// frameSubject opens the view on a subject: three-quarters on, and at
-	// the distance where it fills the screen.
-	frameSubject(balls []critter.Ball)
+	// the distance where it fills the screen, looking down on it by tilt
+	// more than usual.
+	frameSubject(balls []critter.Ball, tilt Angle.Radians)
 
 	// setMovementLocked freezes the user's camera-movement input while a
 	// modal view (e.g. the critter chase-cam) drives the focal point itself.

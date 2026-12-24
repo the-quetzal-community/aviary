@@ -60,12 +60,14 @@ func (world *Client) StartEditing(subject Subject) {
 	// Entering a model editor (citizen/critter/foliage/…), not a build editor
 	// (scenery/terrain/shelter, where the world camera position is meaningful):
 	// reset the framing so a zoomed-out world view doesn't carry over and leave
-	// the model a tiny speck. Per-editor cases below may override (e.g. foliage).
+	// the model a tiny speck. Editors that frame their subject (framedEditor)
+	// do so from EnableEditor.
 	switch subject {
 	case Editing.Scenery, Editing.Terrain, Editing.Shelter, Editing.Coaster:
-		if world.Editing == Editing.Critter {
-			// The critter editor's distance suits the critter; a small one
+		if _, framed := world.framedEditor(world.Editing); framed {
+			// A framed editor's distance suits its subject; a small one
 			// would leave the camera down on the ground out here.
+			world.FocalPoint.Lens.AsNode3D().SetRotation(Euler.Radians{})
 			world.FocalPoint.Lens.Camera.AsNode3D().SetPosition(Vector3.New(0, 1, cameraDefaultZoom))
 		}
 	default:
@@ -85,10 +87,6 @@ func (world *Client) StartEditing(subject Subject) {
 		world.ui.EditorIndicator.EditorIcon.AsTextureButton().SetTextureNormal(LoadSync[Texture2D.Instance]("res://ui/terrain.svg"))
 	case Editing.Foliage:
 		editor = world.FoliageEditor
-		world.FocalPoint.SetPosition(Vector3.New(0, 0, 0))
-		pos := world.FocalPoint.Lens.AsNode3D().Position()
-		pos.Y = 4
-		world.FocalPoint.Lens.AsNode3D().SetPosition(pos)
 		world.ui.EditorIndicator.EditorIcon.AsTextureButton().SetTextureNormal(LoadSync[Texture2D.Instance]("res://ui/foliage.svg"))
 	case Editing.Mineral:
 		editor = world.MineralEditor

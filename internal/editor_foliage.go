@@ -19,6 +19,8 @@ import (
 	"graphics.gd/classdb/Texture2D"
 	"graphics.gd/variant/Object"
 	"graphics.gd/variant/Rect2"
+	"graphics.gd/variant/Vector3"
+	"the.quetzal.community/aviary/internal/critter"
 	"the.quetzal.community/aviary/internal/musical"
 )
 
@@ -37,6 +39,7 @@ type FoliageEditor struct {
 	library   Library
 	workbench Workbench
 	lights    LightingConsole
+	rig       CameraRig
 
 	last_slider_sculpt time.Time
 
@@ -101,6 +104,25 @@ func (fe *FoliageEditor) ExportSubtree() Node3D.Instance {
 func (fe *FoliageEditor) EnableEditor() {
 	fe.workbench.SetGizmos(nil)
 	fe.lighting.resync(fe.lights)
+	fe.frame()
+}
+
+// frame opens the view on the whole tree, foot to crown.
+func (fe *FoliageEditor) frame() {
+	if fe.rig == nil || fe.tree == nil || fe.Mesh == MeshInstance3D.Nil {
+		return
+	}
+	// A big tree has far more points than its outline needs.
+	const enough = 4000
+	origin := fe.Mesh.AsNode3D().GlobalPosition()
+	step := 1 + (len(fe.tree.mesh.verts)+len(fe.tree.twig.verts))/enough
+	var balls []critter.Ball
+	for _, verts := range [][]Vector3.XYZ{fe.tree.mesh.verts, fe.tree.twig.verts} {
+		for i := 0; i < len(verts); i += step {
+			balls = append(balls, pointBall(Vector3.Add(verts[i], origin)))
+		}
+	}
+	fe.rig.frameSubject(balls, 0)
 }
 func (fe *FoliageEditor) ChangeEditor() {}
 

@@ -39,6 +39,7 @@ SCENARIOS=(
   portrait
   framing
   pull
+  opening
 )
 
 # Engine errors that are the environment, not Aviary: the dynamic sentry addon

@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"graphics.gd/classdb/Input"
@@ -42,6 +43,7 @@ var devDemos = map[string]func() []devStep{
 	"critter":  demoCritter,
 	"portrait": demoPortrait,
 	"framing":  demoFraming,
+	"opening":  demoOpening,
 	"pull":     demoPull,
 }
 
@@ -798,6 +800,99 @@ func demoFraming() []devStep {
 		w.StartEditing(Editing.Scenery)
 		s.check(!w.cameraGrounded(), "leaving the critter editor put the camera on the ground")
 	}))
+}
+
+// demoOpening opens the foliage and vehicle editors, which frame what they
+// are making as the critter editor does: all of it must be on screen, clear
+// of the explorer, and leaving must hand back a usable world camera.
+func demoOpening() []devStep {
+	// whole checks that points all land on screen and fill a fair part of it.
+	whole := func(s *devShot, w *Client, label string, points []critter.Ball, least Float.X) {
+		cam := w.FocalPoint.Lens.Camera.Instance
+		size := Viewport.Get(w.AsNode()).GetVisibleRect().Size
+		lo, hi := Vector2.New(9, 9), Vector2.New(-9, -9)
+		for _, b := range points {
+			at := cam.UnprojectPosition(Vector3.New(b.At.X, b.At.Y, b.At.Z))
+			at = Vector2.New(at.X/size.X, at.Y/size.Y)
+			lo, hi = Vector2.Min(lo, at), Vector2.Max(hi, at)
+		}
+		wide, tall := hi.X-lo.X, hi.Y-lo.Y
+		s.logf("%s fills %.2f x %.2f of the screen", label, float64(wide), float64(tall))
+		s.check(lo.X > 0.05 && hi.X < 0.95 && lo.Y > 0.04 && hi.Y < 0.86, "%s is not whole on screen: %v to %v", label, lo, hi)
+		s.check(wide > least || tall > least, "%s is a speck: %.2f x %.2f", label, float64(wide), float64(tall))
+		s.check(!w.cameraGrounded(), "%s: the camera is on the ground", label)
+	}
+	tree := func(w *Client) (points []critter.Ball) {
+		for _, v := range slices.Concat(w.FoliageEditor.tree.mesh.verts, w.FoliageEditor.tree.twig.verts) {
+			points = append(points, pointBall(v))
+		}
+		return points
+	}
+	bench := boxBalls(Vector3.New(-vehicleBench, 0, -vehicleBench), Vector3.New(vehicleBench, vehicleBench, vehicleBench), Vector3.Zero)
+	// away leaves for the world and comes back, as the editor switcher does.
+	away := func(subject Subject) devStep {
+		return do(func(s *devShot, w *Client) {
+			w.StartEditing(Editing.Scenery)
+			s.check(!w.cameraGrounded(), "leaving put the camera on the ground")
+			s.check(!w.suitsSceneView(sceneView{Editor: "foliage"}), "a view of the tree would open the world")
+			w.StartEditing(subject)
+		})
+	}
+	grow := func(length float64) devStep {
+		return do(func(s *devShot, w *Client) {
+			w.FoliageEditor.SliderHandle(ModeGeometry, "editing/trunk_length", length, true)
+		})
+	}
+	grown := func(length Float.X) devStep {
+		return until("trunk set", func(w *Client) bool { return Float.Abs(w.FoliageEditor.tree.TrunkLength-length) < 1e-3 })
+	}
+	const partAt = 4
+	var (
+		view sceneView
+		part musical.Entity
+	)
+	placed := func(w *Client) bool {
+		_, ok := w.VehicleEditor.entity_to_object[part].Instance()
+		return ok
+	}
+	return []devStep{
+		do(func(s *devShot, w *Client) { w.StartEditing(Editing.Foliage) }),
+		waitFrames(30),
+		do(func(s *devShot, w *Client) {
+			whole(s, w, "tree", tree(w), 0.4)
+			view = w.captureSceneView()
+			s.check(w.suitsSceneView(view), "the tree's own view does not suit it: %+v", view)
+			s.check(!w.suitsSceneView(sceneView{}), "a view of the world would open the tree")
+			w.FocalPoint.Lens.AsNode3D().SetPosition(Vector3.Zero)
+			w.applySceneView(view)
+			s.check(w.captureSceneView() == view, "the saved view did not come back")
+		}),
+		snap("foliage"),
+		grow(9), grown(9), away(Editing.Foliage), waitFrames(30),
+		do(func(s *devShot, w *Client) { whole(s, w, "tall tree", tree(w), 0.4) }),
+		snap("foliage-tall"),
+		grow(0.3), grown(0.3), away(Editing.Foliage), waitFrames(30),
+		do(func(s *devShot, w *Client) { whole(s, w, "low tree", tree(w), 0.4) }),
+		snap("foliage-low"),
+
+		away(Editing.Vehicle), waitFrames(30),
+		do(func(s *devShot, w *Client) { whole(s, w, "empty plate", bench, 0.4) }),
+		snap("vehicle"),
+		do(func(s *devShot, w *Client) {
+			part = w.NextEntity()
+			s.check(w.publishChange(musical.Change{
+				Author: w.localAuthor(), Entity: part, Editor: "vehicle",
+				Design: w.MusicalDesign(devDemoDesign), Offset: Vector3.New(0, 0, partAt), Commit: true,
+			}) == nil, "publishChange failed")
+		}),
+		until("part placed", placed),
+		away(Editing.Vehicle), waitFrames(30),
+		do(func(s *devShot, w *Client) {
+			whole(s, w, "long vehicle", append(boxBalls(Vector3.New(0, 0, partAt), Vector3.New(0, 0, partAt), Vector3.Zero), bench...), 0.4)
+		}),
+		snap("vehicle-long"),
+		do(func(s *devShot, w *Client) { w.StartEditing(Editing.Scenery) }),
+	}
 }
 
 // demoPull shapes the critter with the handles on its body, through a real
