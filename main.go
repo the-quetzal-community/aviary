@@ -53,6 +53,7 @@ func main() {
 	classdb.Register[internal.MaterialSharingMeshInstance3D]()
 	classdb.Register[internal.MaterialSharingDecal]()
 	classdb.Register[internal.DesignExplorer]()
+	classdb.Register[internal.SkinPicker]()
 	classdb.Register[internal.CritterCollider]()
 	classdb.Register[internal.AvatarFlight]()
 	classdb.Register[internal.CritterAnimator]()

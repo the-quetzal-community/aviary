@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"graphics.gd/classdb/Control"
 	"graphics.gd/classdb/Node"
 	"graphics.gd/classdb/Node3D"
 	"graphics.gd/classdb/Texture2D"
@@ -393,6 +394,13 @@ type BuiltinDesignProvider interface {
 // kept alive. Returning Texture2D.Nil falls back to that lookup.
 type TabIconProvider interface {
 	TabIcon(mode Mode, tab string, host Node.Instance) Texture2D.Instance
+}
+
+// TabPanelProvider is an optional interface an editor can implement to fill
+// one of its "editing/" tabs with a control of its own instead of a single
+// slider. The control goes into the explorer and is freed with its tab.
+type TabPanelProvider interface {
+	TabPanel(mode Mode, tab string) (Control.Instance, bool)
 }
 
 // DesignFilter is an optional interface an editor can implement to

@@ -4,8 +4,6 @@ import (
 	"math"
 
 	"graphics.gd/classdb/ArrayMesh"
-	"graphics.gd/classdb/Image"
-	"graphics.gd/classdb/ImageTexture"
 	"graphics.gd/classdb/Node"
 	"graphics.gd/classdb/Node3D"
 	"graphics.gd/classdb/Shader"
@@ -25,35 +23,40 @@ import (
 // zero is the uncoloured critter, so saves that predate skin look as they
 // always did. critter_skin.gdshader draws it.
 
-// skinSlider is one skin control: the explorer tab that shows it, the
-// weight it writes, and its range.
+// skinSlider is one skin control: the name the editor knows it by, the
+// weight it writes, its range, and whether it is part of a colour (which
+// the picker sets as a whole) rather than a slider of its own.
 type skinSlider struct {
 	tab, weight    string
 	min, max, step float64
+	colour         bool
 }
 
-// skinSliders is the critter editor's material mode, in display order:
-// the main colour, the pattern, then the second colour the pattern and
-// the underside are drawn in.
+// skinTab is the critter editor's material mode: one sheet (SkinPicker)
+// that holds every one of the skinSliders.
+const skinTab = "editing/skin"
+
+// skinSliders is everything that sheet sets: the main colour, the pattern,
+// the second colour the pattern and the underside are drawn in, the relief.
 var skinSliders = []skinSlider{
-	{"editing/hue", "skin/hue", 0, 1, 0.005},
-	{"editing/sat", "skin/sat", 0, 1, 0.01},
-	{"editing/shade", "skin/shade", 0, 1, 0.01},
-	{"editing/pattern", "skin/pattern", 0, 4, 1},
-	{"editing/scale", "skin/scale", -1, 1, 0.02},
-	{"editing/hue2", "skin/hue2", 0, 1, 0.005},
-	{"editing/sat2", "skin/sat2", 0, 1, 0.01},
+	{"editing/hue", "skin/hue", 0, 1, 0.005, true},
+	{"editing/sat", "skin/sat", 0, 1, 0.01, true},
+	{"editing/shade", "skin/shade", 0, 1, 0.01, true},
+	{"editing/pattern", "skin/pattern", 0, 4, 1, false},
+	{"editing/scale", "skin/scale", -1, 1, 0.02, false},
+	{"editing/hue2", "skin/hue2", 0, 1, 0.005, true},
+	{"editing/sat2", "skin/sat2", 0, 1, 0.01, true},
 	// Offset so the untouched second colour is a mid grey: a pattern
 	// shows the moment it is picked, before any colour is chosen.
-	{"editing/shade2", "skin/shade2", -0.6, 0.4, 0.01},
-	{"editing/belly", "skin/belly", 0, 1, 0.01},
-	{"editing/gloss", "skin/gloss", 0, 1, 0.01},
+	{"editing/shade2", "skin/shade2", -0.6, 0.4, 0.01, true},
+	{"editing/belly", "skin/belly", 0, 1, 0.01, false},
+	{"editing/gloss", "skin/gloss", 0, 1, 0.01, false},
 	// Relief: how deep each kind of surface detail is cut, and the size
 	// they all share. Smooth until the player raises one.
-	{"editing/scales", "skin/scales", 0, 1, 0.01},
-	{"editing/wrinkle", "skin/wrinkle", 0, 1, 0.01},
-	{"editing/pores", "skin/pores", 0, 1, 0.01},
-	{"editing/grain", "skin/grain", -1, 1, 0.02},
+	{"editing/scales", "skin/scales", 0, 1, 0.01, false},
+	{"editing/wrinkle", "skin/wrinkle", 0, 1, 0.01, false},
+	{"editing/pores", "skin/pores", 0, 1, 0.01, false},
+	{"editing/grain", "skin/grain", -1, 1, 0.02, false},
 }
 
 func skinSliderForTab(tab string) (skinSlider, bool) {
@@ -135,10 +138,21 @@ func hsv(h, s, v float32) Color.RGBA {
 	return Color.RGBA{R: r, G: g, B: b, A: 1}
 }
 
+// skinColourWeights are the weights behind each of the two colours, as hue,
+// saturation and shade.
+var skinColourWeights = [2][3]string{
+	{"skin/hue", "skin/sat", "skin/shade"},
+	{"skin/hue2", "skin/sat2", "skin/shade2"},
+}
+
+// skinShadeOffset is the shade an untouched colour has: none for the main
+// colour, a mid grey for the second.
+var skinShadeOffset = [2]float32{0, 0.6}
+
 // skinColours resolves a critter's two skin colours from its weights.
 func skinColours(c *critter.Critter) (primary, secondary Color.RGBA) {
 	primary = hsv(c.Weight("skin/hue"), c.Weight("skin/sat"), 1-c.Weight("skin/shade"))
-	secondary = hsv(c.Weight("skin/hue2"), c.Weight("skin/sat2"), 0.4-c.Weight("skin/shade2"))
+	secondary = hsv(c.Weight("skin/hue2"), c.Weight("skin/sat2"), 1-skinShadeOffset[1]-c.Weight("skin/shade2"))
 	return primary, secondary
 }
 
@@ -239,35 +253,14 @@ func (b *CritterBody) setSkinSurface(am ArrayMesh.Instance) {
 	}
 }
 
-// skinTabIcon draws the tab icon for a skin slider — nothing here is a
-// drawn icon. The colour sliders get a swatch of what they sweep through
-// (square for the main colour, round for the second); the rest get a
-// render of a ball wearing the critter's skin with that control turned
-// up, so the tab shows what the slider does.
+// skinTabIcon draws the icon of the skin sheet or of one of its sliders —
+// nothing here is a drawn icon. Each is a render of a ball wearing the
+// critter's skin, with that control turned up, so it shows what the slider
+// does.
 func skinTabIcon(c *critter.Critter, tab string, host Node.Instance) Texture2D.Instance {
-	white := Color.RGBA{R: 1, G: 1, B: 1, A: 1}
-	black := Color.RGBA{A: 1}
-	var hue1, hue2 float32
-	if c != nil {
-		hue1, hue2 = c.Weight("skin/hue"), c.Weight("skin/hue2")
-	}
-	rainbow := make([]Color.RGBA, 7)
-	for i := range rainbow {
-		rainbow[i] = hsv(float32(i)/6, 1, 1)
-	}
 	switch tab {
-	case "editing/hue":
-		return rampIcon(rainbow, false)
-	case "editing/sat":
-		return rampIcon([]Color.RGBA{white, hsv(hue1, 1, 1)}, false)
-	case "editing/shade":
-		return rampIcon([]Color.RGBA{white, black}, false)
-	case "editing/hue2":
-		return rampIcon(rainbow, true)
-	case "editing/sat2":
-		return rampIcon([]Color.RGBA{white, hsv(hue2, 1, 1)}, true)
-	case "editing/shade2":
-		return rampIcon([]Color.RGBA{white, black}, true)
+	case skinTab:
+		return renderIcon(host, skinIconSubject(c, nil), tabIconWidth, tabIconHeight)
 	case "editing/pattern":
 		return renderIcon(host, skinIconSubject(c, map[string]float32{"skin/pattern": 1, "skin/scale": 0, "skin/belly": 0}), tabIconWidth, tabIconHeight)
 	case "editing/scale":
@@ -303,37 +296,13 @@ func reliefOnly(weight string, grain float32) map[string]float32 {
 const (
 	tabIconWidth  = 128
 	tabIconHeight = 100
-	tabIconGlyph  = 76 // the swatch's side / the disc's diameter
 )
 
-// rampIcon builds a colour-ramp swatch centred on a tab-icon canvas: a
-// left-to-right square, or (round) a disc sweeping from the centre out.
-func rampIcon(colours []Color.RGBA, round bool) Texture2D.Instance {
-	sample := func(t float32) Color.RGBA {
-		t = min(max(t, 0), 1) * float32(len(colours)-1)
-		i := min(int(t), len(colours)-2)
-		f := t - float32(i)
-		a, b := colours[i], colours[i+1]
-		return Color.RGBA{R: a.R + (b.R-a.R)*f, G: a.G + (b.G-a.G)*f, B: a.B + (b.B-a.B)*f, A: 1}
-	}
-	const half = float32(tabIconGlyph) / 2
-	data := make([]byte, tabIconWidth*tabIconHeight*4)
-	for y := 0; y < tabIconHeight; y++ {
-		for x := 0; x < tabIconWidth; x++ {
-			dx := float32(x) + 0.5 - tabIconWidth/2
-			dy := float32(y) + 0.5 - tabIconHeight/2
-			var c Color.RGBA
-			if round {
-				r := float32(math.Hypot(float64(dx), float64(dy)))
-				c = sample(r / half)
-				c.A = min(max(half-r, 0), 1) // one-pixel soft edge
-			} else if dx >= -half && dx < half && dy >= -half && dy < half {
-				c = sample((dx + half) / tabIconGlyph)
-			}
-			o := (y*tabIconWidth + x) * 4
-			data[o], data[o+1], data[o+2], data[o+3] = byte(c.R*255), byte(c.G*255), byte(c.B*255), byte(c.A*255)
-		}
-	}
-	img := Image.CreateFromData(tabIconWidth, tabIconHeight, false, Image.FormatRgba8, data)
-	return ImageTexture.CreateFromImage(img).AsTexture2D()
+// sampleRamp is the colour a share t of the way along a ramp of colours.
+func sampleRamp(colours []Color.RGBA, t float32) Color.RGBA {
+	t = min(max(t, 0), 1) * float32(len(colours)-1)
+	i := min(int(t), len(colours)-2)
+	f := t - float32(i)
+	a, b := colours[i], colours[i+1]
+	return Color.RGBA{R: a.R + (b.R-a.R)*f, G: a.G + (b.G-a.G)*f, B: a.B + (b.B-a.B)*f, A: 1}
 }

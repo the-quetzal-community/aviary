@@ -16,6 +16,7 @@ import (
 	"graphics.gd/classdb/BaseMaterial3D"
 	"graphics.gd/classdb/Camera3D"
 	"graphics.gd/classdb/CollisionShape3D"
+	"graphics.gd/classdb/Control"
 	"graphics.gd/classdb/Engine"
 	"graphics.gd/classdb/Input"
 	"graphics.gd/classdb/InputEvent"
@@ -214,11 +215,9 @@ type CritterEditor struct {
 	gizmoBefore map[Node3D.ID]PartAnchor
 
 	// Part painting (editor_critter_tint.go): each part's colour as
-	// slider values, the anchors from before the slider drag in
-	// progress, and the part the colour sliders currently show.
+	// slider values, and the anchors from before the drag in progress.
 	tintHSV    map[Node3D.ID][3]float32
 	tintBefore map[Node3D.ID]PartAnchor
-	tintShown  Node3D.ID
 
 	// pull is the handles on the body itself, in the default view
 	// (editor_critter_pull.go).
@@ -536,19 +535,22 @@ func (*CritterEditor) Tabs(mode Mode) []string {
 			"hipwear",
 		}
 	case ModeMaterial:
-		// The skin: colour and pattern sliders (critter_skin.go).
-		tabs := make([]string, len(skinSliders))
-		for i, s := range skinSliders {
-			tabs[i] = s.tab
-		}
-		return tabs
+		return []string{skinTab}
 	default:
 		return nil
 	}
 }
 
-// TabIcon implements TabIconProvider: the skin sliders draw their own
-// colour-ramp swatches.
+// TabPanel implements TabPanelProvider: the whole skin is one sheet.
+func (ce *CritterEditor) TabPanel(mode Mode, tab string) (Control.Instance, bool) {
+	if mode != ModeMaterial || tab != skinTab {
+		return Control.Nil, false
+	}
+	picker := &SkinPicker{critter: ce}
+	return picker.AsControl(), true
+}
+
+// TabIcon implements TabIconProvider: a ball in the critter's own skin.
 func (ce *CritterEditor) TabIcon(mode Mode, tab string, host Node.Instance) Texture2D.Instance {
 	if mode != ModeMaterial {
 		return Texture2D.Nil
@@ -868,23 +870,34 @@ func (ce *CritterEditor) SliderHandle(mode Mode, editing string, value float64, 
 		ce.applySlider(editing, Float.X(value))
 		return
 	}
-	// Remember the value from before this drag (its previews overwrite
-	// the weight as they echo back), to undo the commit to.
-	if _, dragging := ce.sliderFrom[editing]; !dragging && ce.body.critter != nil {
-		if ce.sliderFrom == nil {
-			ce.sliderFrom = make(map[string]float32)
+	ce.emitWeights([]string{editing}, []float64{value}, commit)
+}
+
+// emitWeights sets weights together: previews while a drag is on, and on
+// commit one step to undo.
+func (ce *CritterEditor) emitWeights(names []string, values []float64, commit bool) {
+	var dos, undos []musical.Sculpt
+	for i, name := range names {
+		value := values[i]
+		// Remember the value from before this drag (its previews overwrite
+		// the weight as they echo back), to undo the commit to.
+		if _, dragging := ce.sliderFrom[name]; !dragging && ce.body.critter != nil {
+			if ce.sliderFrom == nil {
+				ce.sliderFrom = make(map[string]float32)
+			}
+			ce.sliderFrom[name] = ce.body.critter.Weight(name)
 		}
-		ce.sliderFrom[editing] = ce.body.critter.Weight(editing)
+		ce.recorder.emitSliderSculpt("critter", name, value, commit)
+		if from, ok := ce.sliderFrom[name]; ok && commit {
+			delete(ce.sliderFrom, name)
+			if from != float32(value) {
+				dos = append(dos, critterSculpt(name, float32(value)))
+				undos = append(undos, critterSculpt(name, from))
+			}
+		}
 	}
-	ce.recorder.emitSliderSculpt("critter", editing, value, commit)
-	if from, ok := ce.sliderFrom[editing]; ok && commit {
-		delete(ce.sliderFrom, editing)
-		if from != float32(value) {
-			ce.recordSculpts(
-				[]musical.Sculpt{critterSculpt(editing, float32(value))},
-				[]musical.Sculpt{critterSculpt(editing, from)},
-			)
-		}
+	if len(dos) > 0 {
+		ce.recordSculpts(dos, undos)
 	}
 }
 
@@ -2756,7 +2769,6 @@ func (ce *CritterEditor) Process(delta Float.X) {
 	ce.retryPendingChanges()
 	ce.updateShapeHandles()
 	ce.updatePull(float32(delta))
-	ce.syncTintSliders()
 	// Mouse-pointer hint for eye parts: pure 2D screen-relative —
 	// project each eye's world position to screen pixels, take the
 	// cursor's 2D offset, normalise to a local look direction. No

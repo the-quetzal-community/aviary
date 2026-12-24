@@ -701,31 +701,40 @@ func (ui *DesignExplorer) Refresh(editor Subject, author string, mode Mode) {
 	ui.tabbed = nil
 	for _, tab := range ui.editor.Tabs(mode) {
 		if strings.HasPrefix(tab, "editing/") {
-			slider := HSlider.Advanced(HSlider.New())
-			slider_id := HSlider.Instance(slider).ID()
-			init, from, upto, step := ui.editor.SliderConfig(mode, tab)
-			slider.AsRange().SetMin(from)
-			slider.AsRange().SetMax(upto)
-			slider.AsRange().SetValue(init)
-			slider.AsRange().SetStep(step)
-			Range.Instance(slider.AsRange()).OnValueChanged(func(value Float.X) {
-				slider, _ := slider_id.Instance()
-				ui.last_slider_state = sliderState{
-					pending: true,
-					mode:    mode,
-					tab:     tab,
-					val:     HSlider.Advanced(slider).AsRange().GetValue(),
+			var content Node.Instance
+			if provider, ok := ui.editor.(TabPanelProvider); ok {
+				if panel, ok := provider.TabPanel(mode, tab); ok {
+					content = panel.AsNode()
 				}
-				ui.editor.SliderHandle(mode, tab, HSlider.Advanced(slider).AsRange().GetValue(), false)
-			})
-			if _, ok := ui.slider[ui.editor.Name()]; !ok {
-				ui.slider[ui.editor.Name()] = make(map[string]HSlider.ID)
 			}
-			ui.slider[ui.editor.Name()][tab] = slider_id
-			ui.Tabs.AsNode().AddChild(Node.Instance(slider.AsNode()))
+			if content == Node.Nil {
+				slider := HSlider.Advanced(HSlider.New())
+				slider_id := HSlider.Instance(slider).ID()
+				init, from, upto, step := ui.editor.SliderConfig(mode, tab)
+				slider.AsRange().SetMin(from)
+				slider.AsRange().SetMax(upto)
+				slider.AsRange().SetValue(init)
+				slider.AsRange().SetStep(step)
+				Range.Instance(slider.AsRange()).OnValueChanged(func(value Float.X) {
+					slider, _ := slider_id.Instance()
+					ui.last_slider_state = sliderState{
+						pending: true,
+						mode:    mode,
+						tab:     tab,
+						val:     HSlider.Advanced(slider).AsRange().GetValue(),
+					}
+					ui.editor.SliderHandle(mode, tab, HSlider.Advanced(slider).AsRange().GetValue(), false)
+				})
+				if _, ok := ui.slider[ui.editor.Name()]; !ok {
+					ui.slider[ui.editor.Name()] = make(map[string]HSlider.ID)
+				}
+				ui.slider[ui.editor.Name()][tab] = slider_id
+				content = Node.Instance(slider.AsNode())
+			}
+			ui.Tabs.AsNode().AddChild(content)
 			var icon Texture2D.Instance
 			if provider, ok := ui.editor.(TabIconProvider); ok {
-				icon = provider.TabIcon(mode, tab, Node.Instance(slider.AsNode()))
+				icon = provider.TabIcon(mode, tab, content)
 			}
 			if icon != Texture2D.Nil {
 				ui.Tabs.SetTabIcon(index, icon)

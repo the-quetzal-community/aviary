@@ -630,8 +630,11 @@ func (ui *UI) scaling() {
 	ui.Editor.AsControl().SetSize(size)
 
 	// Pin to the bottom: Set position.Y so the bottom aligns with screen bottom
-	// (Assuming position.X is 0 or left-aligned; adjust if needed)
+	// and pin it to the left edge: below 4K the explorer is wider than its
+	// anchors before scaling, and grows both ways, which would leave half of
+	// that off the screen.
 	pos := ui.Editor.AsControl().Position()
+	pos.X = 0
 	pos.Y = Float.X(display.Y) - (size.Y * scale_factor)
 	ui.Editor.AsControl().SetPosition(pos)
 

@@ -44,6 +44,7 @@ var devDemos = map[string]func() []devStep{
 	"portrait": demoPortrait,
 	"framing":  demoFraming,
 	"opening":  demoOpening,
+	"skin":     demoSkin,
 	"pull":     demoPull,
 }
 
@@ -421,8 +422,9 @@ func demoCritter() []devStep {
 			_, err := saveBookmark("devshot", "critter", w.CritterEditor.CaptureCreation())
 			s.check(err == nil && hasBookmarks(), "bookmark not saved: %v", err)
 			w.ui.SetMode(ModeMaterial)
-			s.check(w.ui.Editor.Tabs.AsNode().GetChildCount() == len(skinSliders),
-				"material mode shows %d tabs, want the %d skin sliders", w.ui.Editor.Tabs.AsNode().GetChildCount(), len(skinSliders))
+			tabs := w.ui.Editor.Tabs.AsNode()
+			_, ok := Object.As[*SkinPicker](tabs.GetChild(0))
+			s.check(ok && tabs.GetChildCount() == 1, "material mode does not open on the skin picker (%d tabs)", tabs.GetChildCount())
 		}),
 		waitFrames(6),
 		snap("material"),
@@ -800,6 +802,183 @@ func demoFraming() []devStep {
 		w.StartEditing(Editing.Scenery)
 		s.check(!w.cameraGrounded(), "leaving the critter editor put the camera on the ground")
 	}))
+}
+
+// demoSkin works the skin picker as a pointer does: swatches for both
+// colours, every slider there is, a selected part, an undo and a peer's
+// change, all of which it must show.
+func demoSkin() []devStep {
+	var picker *SkinPicker
+	weight := func(w *Client, name string) float32 { return w.CritterEditor.body.critter.Weight(name) }
+	press := func(s *devShot, col, row int, down bool) {
+		size := picker.chart.Size()
+		ev := InputEventMouseButton.New()
+		ev.SetButtonIndex(Input.MouseButtonLeft)
+		ev.SetPressed(down)
+		ev.AsInputEventMouse().SetPosition(Vector2.New(
+			(Float.X(col)+0.5)*size.X/swatchCols, (Float.X(row)+0.5)*size.Y/Float.X(len(swatchTones))))
+		picker.chartInput(ev.AsInputEvent())
+	}
+	pick := func(which, col, row int) devStep {
+		return do(func(s *devShot, w *Client) {
+			picker.chosen = which
+			press(s, col, row, true)
+			press(s, col, row, false)
+		})
+	}
+	wears := func(which, col, row int) func(w *Client) bool {
+		return func(w *Client) bool {
+			return sameSwatch(w.CritterEditor.skinColour(which), swatchAt(col, row, 0))
+		}
+	}
+	shows := func(what string, which, col, row int) devStep {
+		return do(func(s *devShot, w *Client) {
+			s.check(sameSwatch(picker.shown.colours[which], swatchAt(col, row, 0)), "%s: the picker shows %v", what, picker.shown.colours[which])
+		})
+	}
+	var horn Node3D.ID
+	steps := []devStep{
+		do(func(s *devShot, w *Client) {
+			w.StartEditing(Editing.Critter)
+			w.ui.SetMode(ModeMaterial)
+			for _, node := range w.ui.Editor.Tabs.AsNode().GetChildren() {
+				if p, ok := Object.As[*SkinPicker](node); ok {
+					picker = p
+				}
+			}
+			if picker == nil {
+				panic("no skin picker in material mode")
+			}
+		}),
+		waitFrames(20),
+		do(func(s *devShot, w *Client) {
+			if s.headless {
+				return // with no window nothing is laid out
+			}
+			sheet, screen := picker.AsControl().GetGlobalRect(), uiDisplaySize(w)
+			s.logf("the sheet runs %.0f to %.0f of %v", float64(sheet.Position.X), float64(sheet.Position.X+sheet.Size.X), screen)
+			for _, row := range picker.others {
+				r := row.slider.AsControl().GetGlobalRect()
+				s.check(sheet.Position.X >= 0 && r.Position.X+r.Size.X <= Float.X(screen.X) && r.Size.X > 60, "%s is off screen or squeezed: %v", row.weight, r)
+			}
+		}),
+		snap("untouched"),
+		pick(0, 2, 3), until("main colour set", wears(0, 2, 3)), waitFrames(3), shows("main", 0, 2, 3),
+		pick(1, 3, 0), until("second colour set", wears(1, 3, 0)), waitFrames(3), shows("second", 1, 3, 0),
+		do(func(s *devShot, w *Client) {
+			s.check(wears(0, 2, 3)(w), "setting the second colour changed the first")
+			s.check(w.Undo(), "nothing to undo (second colour)")
+		}),
+		until("one undo took back the whole second colour", func(w *Client) bool {
+			return weight(w, "skin/hue2") == 0 && weight(w, "skin/sat2") == 0 && weight(w, "skin/shade2") == 0
+		}),
+		do(func(s *devShot, w *Client) { s.check(wears(0, 2, 3)(w), "the undo went past the second colour") }),
+		waitFrames(3),
+		do(func(s *devShot, w *Client) {
+			s.check(picker.shown.colours[1] == w.CritterEditor.skinColour(1), "undone: the picker shows %v", picker.shown.colours[1])
+		}),
+		do(func(s *devShot, w *Client) { s.check(w.Redo(), "nothing to redo") }),
+		until("redo brought it back", wears(1, 3, 0)),
+	}
+	// Every slider the skin has is on the sheet and lands on its own weight.
+	for _, slider := range skinSliders {
+		value := slider.min + 0.7*(slider.max-slider.min)
+		if slider.step == 1 {
+			value = 2
+		}
+		steps = append(steps,
+			do(func(s *devShot, w *Client) {
+				if !slider.colour {
+					for _, row := range picker.others {
+						if row.weight == slider.weight {
+							row.slider.AsRange().SetValue(Float.X(value))
+							return
+						}
+					}
+				}
+				for which, weights := range skinColourWeights {
+					for i, name := range weights {
+						if name == slider.weight {
+							picker.chosen = which
+							picker.sync()
+							picker.tuning[i].AsRange().SetValue(Float.X(value) + Float.X(skinShadeOffset[which])*Float.X(i/2))
+							return
+						}
+					}
+				}
+				s.check(false, "%s is not on the sheet", slider.weight)
+			}),
+			until(slider.weight+" landed", func(w *Client) bool {
+				return Float.Abs(Float.X(weight(w, slider.weight))-Float.X(value)) < Float.X(slider.step)
+			}),
+			waitFrames(2),
+		)
+	}
+	set := func(name string, amount Float.X) devStep {
+		return do(func(s *devShot, w *Client) {
+			// As a peer's change arrives: not through the picker.
+			s.check(w.publishSculpt(musical.Sculpt{Editor: "critter", Slider: name, Amount: amount, Commit: true}) == nil, "publishSculpt failed")
+		})
+	}
+	return append(steps,
+		snap("everything"),
+		pick(0, 2, 3), until("main colour again", wears(0, 2, 3)),
+		pick(1, 3, 0), until("second colour again", wears(1, 3, 0)),
+		set("skin/shade", 0.1), set("skin/pattern", 1), set("skin/scale", 0), set("skin/scales", 0), set("skin/wrinkle", 0), set("skin/pores", 0.3),
+		until("a peer's changes landed", func(w *Client) bool { return weight(w, "skin/pores") == 0.3 }),
+		waitFrames(5),
+		do(func(s *devShot, w *Client) {
+			s.check(picker.shown.colours[0][2] == 0.1, "the picker missed a peer's colour: %v", picker.shown.colours[0])
+			for _, row := range picker.others {
+				s.check(Float.Abs(row.slider.AsRange().Value()-Float.X(weight(w, row.weight))) <= Float.X(row.step), "%s: the slider missed a peer's change", row.weight)
+			}
+		}),
+		snap("painted"),
+		// A selected part takes the first colour, and leaves the body's be.
+		do(func(s *devShot, w *Client) {
+			ce := w.CritterEditor
+			ce.SelectDesign(ModeGeometry, BuiltinHornDesign)
+			id, ok := ce.place(ce.body.ClosestAnchor(Vector3.New(0, 1, 0.8)), BuiltinHornDesign)
+			s.check(ok, "horn not placed %v", id)
+			ce.Preview.Remove()
+		}),
+		until("horn on", func(w *Client) bool {
+			for id, uri := range w.CritterEditor.partURIs {
+				if uri == BuiltinHornDesign {
+					horn = id
+					return true
+				}
+			}
+			return false
+		}),
+		do(func(s *devShot, w *Client) {
+			w.selection = horn
+			if node, ok := horn.Instance(); ok {
+				Select(node.AsNode(), true)
+			}
+		}),
+		waitFrames(5),
+		do(func(s *devShot, w *Client) {
+			s.check(picker.chosen == 0 && picker.shown.colours[0] == [3]float32{}, "a new horn shows as %v", picker.shown.colours[0])
+		}),
+		pick(0, 8, 1), until("horn painted", func(w *Client) bool { return w.CritterEditor.body.partAnchors[horn].Tint.B > 0.5 }),
+		waitFrames(5), shows("horn", 0, 8, 1), snap("part"),
+		do(func(s *devShot, w *Client) {
+			s.check(weight(w, "skin/shade") == 0.1, "painting the horn changed the body")
+			s.check(w.Undo(), "nothing to undo (horn colour)")
+		}),
+		until("undo cleared the horn", func(w *Client) bool { return w.CritterEditor.body.partAnchors[horn].Tint.A == 0 }),
+		waitFrames(3),
+		do(func(s *devShot, w *Client) {
+			s.check(picker.shown.colours[0][1] == 0 && picker.shown.colours[0][2] == 0, "after the undo the horn shows as %v", picker.shown.colours[0])
+			const rounds = 200
+			start := time.Now()
+			for range rounds {
+				picker.sync()
+			}
+			s.logf("%.3f ms a frame to keep up", time.Since(start).Seconds()*1000/rounds)
+		}),
+	)
 }
 
 // demoOpening opens the foliage and vehicle editors, which frame what they
