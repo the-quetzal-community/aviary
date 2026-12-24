@@ -894,6 +894,18 @@ func (c *Critter) AnchorPoint(t, theta, off float32) (pos, outward, along Vec3) 
 	}, radial, s.tan
 }
 
+// Section is the body's cross-section at control bone i: its centre, the
+// two unit axes its ring lies in, and its radius. The two ends are taken
+// just inside their domes, where there still is a ring.
+func (c *Critter) Section(i int) (centre, normal, binormal Vec3, radius float32) {
+	t := float32(0)
+	if n := len(c.bones); n > 1 {
+		t = float32(i) / float32(n-1)
+	}
+	s, n, b := c.rmfAt(min(max(t, CapSnap), 1-CapSnap))
+	return s.pos, n, b, s.radius
+}
+
 // capAnchor is AnchorPoint on a domed end: `off` is the radial distance
 // from the axis, and the part sits on the dome above that point, facing
 // the way the dome does there.

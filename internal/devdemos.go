@@ -42,6 +42,7 @@ var devDemos = map[string]func() []devStep{
 	"critter":  demoCritter,
 	"portrait": demoPortrait,
 	"framing":  demoFraming,
+	"pull":     demoPull,
 }
 
 // devDemoDesign is the library model the scenery scenario places: a plain Kenney
@@ -797,4 +798,255 @@ func demoFraming() []devStep {
 		w.StartEditing(Editing.Scenery)
 		s.check(!w.cameraGrounded(), "leaving the critter editor put the camera on the ground")
 	}))
+}
+
+// demoPull shapes the critter with the handles on its body, through a real
+// pointer: the handles must stay away until it comes near, answer it, and
+// leave one undoable edit behind each drag.
+func demoPull() []devStep {
+	pull := func(w *Client) *bodyPull { return &w.CritterEditor.pull }
+	point := func(w *Client, at Vector2.XY) { w.CritterEditor.pull.scripted = &at }
+	press := func(w *Client, down bool) {
+		ev := InputEventMouseButton.New()
+		ev.SetButtonIndex(Input.MouseButtonLeft)
+		ev.SetPressed(down)
+		at := *pull(w).scripted
+		ev.AsInputEventMouse().SetPosition(at)
+		ev.AsInputEventMouse().SetGlobalPosition(at)
+		Input.ParseInputEvent(ev.AsInputEvent())
+	}
+	brightest := func(w *Client) (glow float32) {
+		for _, h := range pull(w).handles[:pull(w).count] {
+			glow = max(glow, h.glow)
+		}
+		return glow
+	}
+	handle := func(w *Client, t pullTarget) Vector2.XY {
+		for _, h := range pull(w).handles[:pull(w).count] {
+			if h.target == t {
+				return h.px
+			}
+		}
+		return Vector2.XY{}
+	}
+	screen := func(w *Client) Vector2.XY { return w.CritterEditor.screenView().size }
+	unit := func(w *Client) Float.X { return screen(w).Y / 1080 }
+	away := func(w *Client) { point(w, Vector2.MulX(screen(w), 0.2)) }
+	bone := func(w *Client, i int) critter.Bone {
+		b, _ := w.CritterEditor.body.critter.BoneAt(i)
+		return b
+	}
+	firstLeg := func(w *Client) (leg critter.Leg) {
+		if legs := w.CritterEditor.body.critter.LegsView(); len(legs) > 0 {
+			leg = legs[0]
+		}
+		return leg
+	}
+	var (
+		before critter.Bone
+		tail   critter.Bone
+		leg    critter.Leg
+		from   Vector2.XY
+	)
+	// over puts the pointer on a handle; dragged pulls whatever is under it
+	// by a distance given in pixels of a 1080 screen.
+	over := func(name string, t pullTarget) []devStep {
+		return []devStep{
+			do(func(s *devShot, w *Client) { point(w, handle(w, t)) }),
+			waitFrames(40),
+			do(func(s *devShot, w *Client) {
+				s.check(pull(w).hovering && pull(w).hover == t, "%s: pointer on it but hover is %v %+v (pointer %v, handle %v)", name, pull(w).hovering, pull(w).hover, *pull(w).scripted, handle(w, t))
+			}),
+			snap(name + "-hover"),
+		}
+	}
+	dragged := func(name string, dx, dy Float.X) []devStep {
+		return []devStep{
+			do(func(s *devShot, w *Client) {
+				from = *pull(w).scripted
+				press(w, true)
+			}),
+			waitFrames(3),
+			do(func(s *devShot, w *Client) {
+				s.check(pull(w).dragging, "%s: a press did not take hold", name)
+				point(w, Vector2.Add(from, Vector2.MulX(Vector2.New(dx, dy), 0.2*unit(w))))
+			}),
+			waitFrames(3),
+			do(func(s *devShot, w *Client) {
+				point(w, Vector2.Add(from, Vector2.MulX(Vector2.New(dx, dy), unit(w))))
+			}),
+			waitFrames(20),
+			snap(name + "-drag"),
+			do(func(s *devShot, w *Client) { press(w, false) }),
+			waitFrames(5),
+			do(func(s *devShot, w *Client) {
+				s.check(!pull(w).dragging, "%s: letting go did not end the drag", name)
+				s.check(w.selection == 0, "%s: the drag selected something", name)
+			}),
+		}
+	}
+	undone := func(name string, back func(w *Client) bool) []devStep {
+		return []devStep{
+			do(func(s *devShot, w *Client) { s.check(w.Undo(), "%s: nothing to undo", name) }),
+			until("one undo took back the "+name, back),
+		}
+	}
+
+	head, foot := pullTarget{kind: pullBone, index: 3}, pullTarget{kind: pullLeg, joint: critter.LegFoot}
+	steps := []devStep{
+		do(func(s *devShot, w *Client) {
+			w.StartEditing(Editing.Critter)
+			point(w, Vector2.XY{})
+			away(w)
+		}),
+		waitFrames(30),
+		do(func(s *devShot, w *Client) {
+			s.check(brightest(w) > 0.5, "the handles did not show themselves on opening")
+		}),
+		snap("opening"),
+		until("the handles went away by themselves", func(w *Client) bool { return brightest(w) == 0 }),
+		snap("away"),
+		do(func(s *devShot, w *Client) {
+			point(w, Vector2.Add(handle(w, pullTarget{kind: pullBone, index: 1}), Vector2.MulX(Vector2.New(10, 60), unit(w))))
+		}),
+		waitFrames(40),
+		do(func(s *devShot, w *Client) {
+			s.check(brightest(w) > 0.5, "the pointer is on the body but no handle came up")
+		}),
+		snap("near"),
+	}
+	steps = append(steps, over("joint", head)...)
+	steps = append(steps, do(func(s *devShot, w *Client) { before, tail = bone(w, 3), bone(w, 0) }))
+	steps = append(steps, dragged("joint", -40, -150)...)
+	steps = append(steps, do(func(s *devShot, w *Client) {
+		now := bone(w, 3)
+		s.check(now.Pos.Y > before.Pos.Y+0.1, "pulling the joint up left it at %v, was %v", now.Pos, before.Pos)
+		s.check(bone(w, 0) == tail, "pulling the neck moved the tail")
+		d := Vector2.Distance(handle(w, head), *pull(w).scripted)
+		s.check(d < 12*unit(w), "the joint did not stay under the pointer: %v pixels off", d)
+	}))
+	steps = append(steps, undone("joint", func(w *Client) bool { return bone(w, 3) == before })...)
+
+	// The hoop, from its topmost point.
+	steps = append(steps,
+		do(func(s *devShot, w *Client) {
+			v := w.CritterEditor.screenView()
+			points, _ := w.CritterEditor.hoopPoints(2, &v)
+			at := Vector2.New(0, 1e6)
+			for _, p := range points {
+				if px, _ := v.project(p); px.Y < at.Y {
+					at = px
+				}
+			}
+			point(w, at)
+			before = bone(w, 2)
+		}),
+		waitFrames(40),
+		do(func(s *devShot, w *Client) {
+			s.check(pull(w).hovering && pull(w).hover == pullTarget{kind: pullHoop, index: 2}, "pointer on the hoop but hover is %v %+v", pull(w).hovering, pull(w).hover)
+		}),
+		snap("hoop-hover"),
+	)
+	steps = append(steps, dragged("hoop", 0, -70)...)
+	steps = append(steps, do(func(s *devShot, w *Client) {
+		s.check(bone(w, 2).Radius > before.Radius+0.05, "pulling the hoop out left the radius at %v, was %v", bone(w, 2).Radius, before.Radius)
+	}))
+	steps = append(steps, undone("hoop", func(w *Client) bool { return bone(w, 2) == before })...)
+
+	// A foot, after giving the critter a leg.
+	steps = append(steps,
+		do(func(s *devShot, w *Client) { w.CritterEditor.emitLegGrow("leg/grow_at", Vector3.New(0.22, 0, 0.55)) }),
+		until("leg grown", func(w *Client) bool { return w.CritterEditor.body.critter.LegCount() == 1 }),
+		waitFrames(3),
+		do(func(s *devShot, w *Client) { leg = firstLeg(w) }),
+	)
+	steps = append(steps, over("foot", foot)...)
+	steps = append(steps, dragged("foot", -120, 0)...)
+	steps = append(steps, do(func(s *devShot, w *Client) {
+		s.check(firstLeg(w).Foot.Z > leg.Foot.Z+0.1, "pulling the foot forward left it behind")
+	}))
+	steps = append(steps, undone("foot", func(w *Client) bool { return firstLeg(w) == leg })...)
+
+	// What the handles cost: the same view with them away and with them up,
+	// turn about, since a single run drifts more than they weigh.
+	var gpu, cpu [2]Float.X
+	var frames [2]int
+	for round := range 4 {
+		up := round % 2
+		steps = append(steps,
+			do(func(s *devShot, w *Client) {
+				away(w)
+				if up == 1 {
+					point(w, handle(w, head))
+				}
+				if !s.headless {
+					RenderingServer.ViewportSetMeasureRenderTime(Viewport.Get(w.AsNode()).GetViewportRid(), true)
+				}
+			}),
+			waitFrames(45),
+			func(s *devShot, w *Client) bool {
+				if s.headless {
+					return true
+				}
+				vp := Viewport.Get(w.AsNode()).GetViewportRid()
+				gpu[up] += RenderingServer.ViewportGetMeasuredRenderTimeGpu(vp)
+				cpu[up] += RenderingServer.ViewportGetMeasuredRenderTimeCpu(vp)
+				frames[up]++
+				return s.frames >= 60
+			})
+	}
+	steps = append(steps, do(func(s *devShot, w *Client) {
+		for up, name := range []string{"away", "up"} {
+			if frames[up] > 0 {
+				s.logf("handles %s: gpu %.2f ms, cpu %.2f ms", name, float64(gpu[up])/float64(frames[up]), float64(cpu[up])/float64(frames[up]))
+			}
+			away(w)
+			if up == 1 {
+				point(w, handle(w, head))
+			}
+			const rounds = 200
+			start := time.Now()
+			for range rounds {
+				w.CritterEditor.updatePull(0.01)
+			}
+			s.logf("handles %s: %.3f ms a frame to keep up", name, time.Since(start).Seconds()*1000/rounds)
+		}
+	}))
+
+	// Out of the way: while a part is being placed, in the other modes, and
+	// when the camera is what is moving.
+	gone := func(name string) devStep {
+		return do(func(s *devShot, w *Client) { s.check(brightest(w) == 0, "the handles are up %s", name) })
+	}
+	return append(steps,
+		do(func(s *devShot, w *Client) { point(w, handle(w, head)) }),
+		until("handles back", func(w *Client) bool { return brightest(w) > 0.9 }),
+		do(func(s *devShot, w *Client) { w.CritterEditor.SelectDesign(ModeGeometry, BuiltinHornDesign) }),
+		waitFrames(5),
+		gone("while placing a part"),
+		do(func(s *devShot, w *Client) {
+			w.CritterEditor.Preview.Remove()
+			w.CritterEditor.MirrorPreview.Remove()
+			w.CritterEditor.SwitchToView("ribcage")
+		}),
+		waitFrames(5),
+		gone("in the side view"),
+		do(func(s *devShot, w *Client) { w.CritterEditor.SwitchToView("explore") }),
+		until("handles back again", func(w *Client) bool { return brightest(w) > 0.9 }),
+		func(s *devShot, w *Client) bool {
+			w.turnYaw(0.01)
+			return s.stepT > 1
+		},
+		gone("while the camera turns"),
+		do(func(s *devShot, w *Client) { point(w, handle(w, head)) }),
+		until("handles back once more", func(w *Client) bool { return brightest(w) > 0.9 }),
+		do(func(s *devShot, w *Client) { Input.WarpMouse(Vector2.New(127, 355)) }), // the toolbar
+		waitFrames(40),
+		do(func(s *devShot, w *Client) {
+			if !s.headless { // with no window nothing is ever under the pointer
+				s.check(brightest(w) == 0, "the handles are up while the pointer is on the toolbar")
+			}
+			pull(w).scripted = nil
+		}),
+	)
 }

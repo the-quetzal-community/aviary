@@ -61,6 +61,9 @@ type ribcageVis struct {
 	savedCamPos     Vector3.XYZ
 	savedProjection Camera3D.ProjectionType
 
+	// held is what the pointer is on or has hold of, drawn heavier.
+	held spineDrag
+
 	// Per-frame scratch buffers reused by ribcageRebuildMesh and
 	// ribcageEmitLegs so the PhysicsProcess hot path doesn't allocate
 	// a fresh slice per polyline every tick.
@@ -367,7 +370,11 @@ func (ce *CritterEditor) ribcageRebuildMesh() {
 				Z: Float.X(g.cZ + g.R*cs*g.teZ + g.R*sn*g.neZ),
 			}
 		}
-		emitThickLine(im, ribPts, ribHalfWidth)
+		width := ribHalfWidth
+		if ce.ribcage.held.kind == dragRadius && ce.ribcage.held.bone == i {
+			width *= 2
+		}
+		emitThickLine(im, ribPts, width)
 	}
 
 }
@@ -381,21 +388,30 @@ func (ce *CritterEditor) ribcageEmitLegs(im ImmediateMesh.Instance) {
 	legs := ce.body.critter.LegsView()
 	legPts := resizeXYZ(&ce.ribcage.legBuf, 3)
 	shift := Float.X(legHandleYShift)
-	for _, leg := range legs {
+	held := ce.ribcage.held
+	for i, leg := range legs {
 		legPts[0] = Vector3.XYZ{X: 0, Y: Float.X(leg.Hip.Y) + shift, Z: Float.X(leg.Hip.Z)}
 		legPts[1] = Vector3.XYZ{X: 0, Y: Float.X(leg.Knee.Y) + shift, Z: Float.X(leg.Knee.Z)}
 		legPts[2] = Vector3.XYZ{X: 0, Y: Float.X(leg.Foot.Y) + shift, Z: Float.X(leg.Foot.Z)}
 		emitThickLine(im, legPts, legBoneHalfWidth)
-		for _, p := range legPts {
-			emitSquareMarker(im, p, legHandleHalfSize)
+		for k, p := range legPts {
+			half := legHandleHalfSize
+			if held.kind == dragLeg && held.legIdx == i && int(held.legJoint) == k {
+				half *= 1.5
+			}
+			emitSquareMarker(im, p, half)
 		}
 		// Radius rings: one circle in the X=0 plane per joint, sized
 		// to that joint's radius. Doubles as the visual cue for the
 		// current thickness AND the click-target for resizing — drag
 		// the ring's edge to grow or shrink that joint.
-		ce.emitCircle(im, legPts[0], leg.HipRadius, legRingHalfWidth)
-		ce.emitCircle(im, legPts[1], leg.KneeRadius, legRingHalfWidth)
-		ce.emitCircle(im, legPts[2], leg.FootRadius, legRingHalfWidth)
+		for k, r := range [3]float32{leg.HipRadius, leg.KneeRadius, leg.FootRadius} {
+			width := legRingHalfWidth
+			if held.kind == dragLegRadius && held.legIdx == i && int(held.legJoint) == k {
+				width *= 2.5
+			}
+			ce.emitCircle(im, legPts[k], r, width)
+		}
 	}
 }
 

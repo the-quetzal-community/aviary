@@ -114,7 +114,9 @@ func (s *devShot) process(w *Client, dt Float.X) {
 		s.logf("begin (%d steps)", len(s.steps))
 	}
 	s.elapsed += dt
-	if s.stage < len(s.steps) {
+	// Past its time no step runs again: one that panics never gets to the
+	// check below, and would otherwise do so every frame for ever.
+	if s.stage < len(s.steps) && s.elapsed < s.timeout {
 		if s.steps[s.stage](s, w) {
 			s.stage++
 			s.frames, s.stepT = 0, 0

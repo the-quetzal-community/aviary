@@ -220,6 +220,10 @@ type CritterEditor struct {
 	tintBefore map[Node3D.ID]PartAnchor
 	tintShown  Node3D.ID
 
+	// pull is the handles on the body itself, in the default view
+	// (editor_critter_pull.go).
+	pull bodyPull
+
 	// shape is the handle-drag state for sculpting a selected
 	// parametric part (editor_critter_shape.go).
 	shape shapeSculpt
@@ -408,6 +412,7 @@ func (ce *CritterEditor) SwitchToView(view string) {
 	// Commit any in-progress drag before changing views — the new
 	// view tears down the rig the drag was operating on.
 	ce.flushDragEmits()
+	ce.hidePull()
 	// Drop any ribcage / control state hanging around from the
 	// previous view before we enter the new one. Each enter is
 	// idempotent on its own, but exits are NOT — calling
@@ -556,6 +561,7 @@ func (ce *CritterEditor) EnableEditor() {
 	ce.ensureLoaded()
 	ce.lighting.resync(ce.lights)
 	ce.frame()
+	ce.pull.glimpse = pullGlimpse
 }
 
 // frame opens the view on the whole critter, parts and all.
@@ -603,6 +609,8 @@ func (ce *CritterEditor) ChangeEditor() {
 	// pending (locally-applied but unrecorded) edit isn't lost when
 	// the user leaves mid-drag.
 	ce.flushDragEmits()
+	ce.hidePull()
+	ce.pull.glimpse = 0
 	// Leaving the editor — tear down the spine rig too. Otherwise the
 	// handles linger as invisible-but-pickable colliders in the
 	// world.
@@ -1453,7 +1461,7 @@ func (ce *CritterEditor) UnhandledInput(event InputEvent.Instance) {
 		ce.spineUnhandledInput(event)
 		return
 	}
-	if ce.shapeUnhandledInput(event) {
+	if ce.shapeUnhandledInput(event) || ce.pullUnhandledInput(event) {
 		return
 	}
 	if mev, ok := Object.As[InputEventMouseButton.Instance](event); ok && mev.AsInputEvent().IsPressed() {
@@ -2561,6 +2569,38 @@ func (ce *CritterEditor) reanchorDrag() {
 	}
 }
 
+// dragBoneTo moves bone i to (y, z) in the plane of symmetry, taking
+// along every bone between it and the nearer end of the spine, each by as
+// much as i has moved from where it was in start. By index, not distance:
+// with ten bones, dragging 2 brings 0 and 1, dragging 7 brings 8 and 9,
+// and an end comes alone.
+func (ce *CritterEditor) dragBoneTo(i int, start []critter.Vec3, y, z float32) {
+	if i < 0 || i >= len(start) {
+		return
+	}
+	// One rebuild for the whole batch rather than one for each sculpt.
+	ce.body.PauseRebuild()
+	defer ce.body.ResumeRebuild()
+	// X stays 0 for bilateral symmetry. Each axis is its own Sculpt so the
+	// network can drop one without corrupting the bone.
+	dy, dz := y-start[i].Y, z-start[i].Z
+	for j, from := range start {
+		if j == i || boneFollows(j, i, len(start)) {
+			ce.dragEmit(fmt.Sprintf("bone/%d/y", j), from.Y+dy)
+			ce.dragEmit(fmt.Sprintf("bone/%d/z", j), from.Z+dz)
+		}
+	}
+}
+
+// boneFollows reports whether bone j comes along when bone i of n is
+// dragged.
+func boneFollows(j, i, n int) bool {
+	if i*2 <= n-1 {
+		return j < i
+	}
+	return j > i
+}
+
 // spinePhysicsProcess updates the dragging bone (if any) from the
 // current mouse position and refreshes handle positions to follow
 // the body shape.
@@ -2594,59 +2634,7 @@ func (ce *CritterEditor) spinePhysicsProcess(delta Float.X) {
 			case dragBone:
 				target := Vector3.Add(hit, ce.dragging.offset)
 				local := Vector3.Sub(target, bodyOrigin)
-				// Pause the body rebuild for the duration of this
-				// frame's bone batch — every emitBoneSculpt below
-				// would otherwise trigger a full mesh + collision
-				// + repositionParts pass via applyBoneSculpt, and
-				// with radial propagation enabled that fires 2 ×
-				// N_bones times per frame. ResumeRebuild flushes a
-				// single rebuild at the end.
-				ce.body.PauseRebuild()
-				// X stays 0 for bilateral symmetry; Y and Z come
-				// from the projected mouse. Send each as its own
-				// Sculpt so the network can drop one without
-				// corrupting the bone state.
-				ce.dragEmit(fmt.Sprintf("bone/%d/y", ce.dragging.bone), float32(local.Y))
-				ce.dragEmit(fmt.Sprintf("bone/%d/z", ce.dragging.bone), float32(local.Z))
-				// Propagate the same delta to every bone strictly
-				// between the dragged one and the nearer chain
-				// endpoint. Index-based, not geometry-based:
-				//
-				//   chain of 10 bones [0..9]
-				//   drag bone 2 → also drag bones 0, 1
-				//   drag bone 7 → also drag bones 8, 9
-				//   drag bone 0 or 9 → no propagation
-				//
-				// Endpoints picked by `i*2 <= n-1`: the dragged
-				// bone counts as "closer to tail" when its index
-				// is at or before the chain midpoint, and the
-				// propagation runs through the lower-index range
-				// j < i; otherwise propagation runs through the
-				// higher-index range j > i.
-				if len(ce.dragging.startBones) > 1 {
-					startI := ce.dragging.startBones[ce.dragging.bone]
-					dY := float32(local.Y) - startI.Y
-					dZ := float32(local.Z) - startI.Z
-					n := len(ce.dragging.startBones)
-					i := ce.dragging.bone
-					tailSide := i*2 <= n-1
-					for j, sj := range ce.dragging.startBones {
-						if j == i {
-							continue
-						}
-						propagate := false
-						if tailSide {
-							propagate = j < i
-						} else {
-							propagate = j > i
-						}
-						if propagate {
-							ce.dragEmit(fmt.Sprintf("bone/%d/y", j), sj.Y+dY)
-							ce.dragEmit(fmt.Sprintf("bone/%d/z", j), sj.Z+dZ)
-						}
-					}
-				}
-				ce.body.ResumeRebuild()
+				ce.dragBoneTo(ce.dragging.bone, ce.dragging.startBones, float32(local.Y), float32(local.Z))
 			case dragLeg:
 				if ce.dragging.legIdx < 0 || ce.dragging.legIdx >= ce.body.critter.LegCount() {
 					return
@@ -2734,6 +2722,7 @@ func (ce *CritterEditor) spinePhysicsProcess(delta Float.X) {
 	// Refresh handle positions to track any shape change (incoming
 	// network sculpts, or the body deforming under another drag).
 	ce.layoutSpineRig()
+	ce.hoverSpineRig()
 	// Re-pin the world camera to the side profile and redraw the
 	// xray ribcage from the latest bones. Both are no-ops outside
 	// the ribcage view.
@@ -2778,6 +2767,7 @@ func (ce *CritterEditor) Process(delta Float.X) {
 	// the first second or two of a session.
 	ce.retryPendingChanges()
 	ce.updateShapeHandles()
+	ce.updatePull(float32(delta))
 	ce.syncTintSliders()
 	// Mouse-pointer hint for eye parts: pure 2D screen-relative —
 	// project each eye's world position to screen pixels, take the
@@ -2840,6 +2830,11 @@ func (ce *CritterEditor) Process(delta Float.X) {
 			ce.breatheTime += float32(delta)
 		}
 		applyCritterIdle(&ce.body, ce.idleHeadLook, ce.breatheTime, float32(delta), !suspended)
+		if still := ce.pull.still; still > 0 && !suspended && ce.idleHeadLook != nil {
+			// Looks ahead while it is about to be taken hold of, so the
+			// handles sit where the body is.
+			ce.body.SetHeadLookYaw(ce.idleHeadLook.angle * (1 - still))
+		}
 	}
 	// Reposition attached parts (eyes, hats, dressings, etc.) using
 	// the current bone poses — LBS over the rest-anchor (T, Theta,
@@ -3067,6 +3062,63 @@ func (ce *CritterEditor) spawnHandle(parent Node3D.Instance, radius float32, col
 		tag:     tag,
 		boneIdx: boneIdx,
 	}
+}
+
+// hoverSpineRig swells the side view's handle that is under the pointer or
+// in hand, and works out which rib or leg joint is, for the diagram to
+// thicken (ribcageRebuildMesh).
+func (ce *CritterEditor) hoverSpineRig() {
+	if ce.ribcage == nil {
+		return
+	}
+	held := ce.dragging
+	if held.kind == dragNone {
+		if ce.view == "limbone" {
+			if i, joint, ok := ce.legHandleUnderMouse(); ok {
+				held = spineDrag{kind: dragLeg, legIdx: i, legJoint: joint}
+			} else if i, joint, ok := ce.legRingUnderMouse(); ok {
+				held = spineDrag{kind: dragLegRadius, legIdx: i, legJoint: joint}
+			}
+		} else if h := ce.handleUnderMouse(); h != nil {
+			held = spineDrag{kind: dragBone, bone: h.boneIdx}
+			if h.tag != tagBone {
+				held.kind = dragNone
+			}
+			ce.swellHandles(h)
+			ce.ribcage.held = held
+			return
+		} else if i, ok := ce.ribArcUnderMouse(); ok {
+			held = spineDrag{kind: dragRadius, bone: i}
+		}
+	}
+	ce.ribcage.held = held
+	var in *spineHandle
+	if held.kind == dragBone && ce.spineRig != nil && held.bone < len(ce.spineRig.boneHandles) {
+		in = &ce.spineRig.boneHandles[held.bone]
+	}
+	ce.swellHandles(in)
+}
+
+// swellHandles draws one of the spine's handles larger than the rest (none
+// when it is nil).
+func (ce *CritterEditor) swellHandles(big *spineHandle) {
+	if ce.spineRig == nil {
+		return
+	}
+	size := func(h *spineHandle) {
+		s := Float.X(1)
+		if h == big {
+			s = 1.5
+		}
+		h.node.SetScale(Vector3.New(s, s, s))
+	}
+	for i := range ce.spineRig.boneHandles {
+		size(&ce.spineRig.boneHandles[i])
+	}
+	size(&ce.spineRig.growHead)
+	size(&ce.spineRig.growTail)
+	size(&ce.spineRig.shrinkHead)
+	size(&ce.spineRig.shrinkTail)
 }
 
 // layoutSpineRig snaps each handle to its current world position
